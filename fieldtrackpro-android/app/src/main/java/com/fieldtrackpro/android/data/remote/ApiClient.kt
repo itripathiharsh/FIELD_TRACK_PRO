@@ -169,6 +169,22 @@ object ApiClient {
     fun createCheckInReviewApi(tokenManager: TokenManager): com.fieldtrackpro.android.data.api.CheckInReviewApi =
         getRetrofit(tokenManager).create(com.fieldtrackpro.android.data.api.CheckInReviewApi::class.java)
 
+    /**
+     * 3.4: photo uploads get their own client with longer per-operation timeouts (a stalled write on weak mobile data
+     * fails after 60 s instead of 20 s). Retries are WorkManager's job (exponential backoff), not the client's.
+     */
+    @Volatile private var uploadRetrofit: Retrofit? = null
+    const val UPLOAD_TIMEOUT_SECONDS = 60L
+
+    private fun getUploadRetrofit(tokenManager: TokenManager): Retrofit = uploadRetrofit ?: synchronized(lock) {
+        uploadRetrofit ?: Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(createOkHttpClient(tokenManager, timeoutSeconds = UPLOAD_TIMEOUT_SECONDS))
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .also { uploadRetrofit = it }
+    }
+
     fun createOutletProofApi(tokenManager: TokenManager): com.fieldtrackpro.android.data.api.OutletProofApi =
-        getRetrofit(tokenManager).create(com.fieldtrackpro.android.data.api.OutletProofApi::class.java)
+        getUploadRetrofit(tokenManager).create(com.fieldtrackpro.android.data.api.OutletProofApi::class.java)
 }

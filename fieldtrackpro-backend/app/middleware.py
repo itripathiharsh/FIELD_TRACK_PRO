@@ -32,6 +32,7 @@ where the response is produced, never whether the failure is recorded.
 """
 from __future__ import annotations
 
+from app.core import request_metrics
 import logging
 import time
 import uuid
@@ -83,6 +84,9 @@ class RequestLoggingAndContextMiddleware(BaseHTTPMiddleware):
             # Keep health checks concise/silent to avoid log flooding
             if request.url.path != "/health":
                 uid = get_current_user_id() or getattr(request.state, "user_id", None) or "-"
+                request_metrics.record(
+                    request.method, request.url.path, response.status_code, duration_ms, None if uid == "-" else str(uid)
+                )
                 if response.status_code < 400:
                     logger.info(
                         "event=http_request request_id=%s method=%s path=%s status=%s duration_ms=%s user_id=%s",
@@ -132,6 +136,7 @@ class CatchUnhandledExceptionsMiddleware(BaseHTTPMiddleware):
                 exc_info=True,
             )
             headers = {"X-Request-ID": req_id} if req_id != "-" else {}
+            request_metrics.record(request.method, request.url.path, 500, 0.0, None if uid == "-" else str(uid))
             return JSONResponse(
                 status_code=500,
                 content={

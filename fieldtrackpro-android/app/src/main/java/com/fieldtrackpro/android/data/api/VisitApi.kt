@@ -52,6 +52,16 @@ interface VisitApi {
         @Body request: CheckOutRequest
     ): Response<VisitDto>
 
+    /** 3.4: all of my visits that are checked in and not checked out (any day) - drives check-out reminders. */
+    @GET("api/v1/visits/me/open")
+    suspend fun getMyOpenVisits(): Response<List<VisitDto>>
+
+    @POST("api/v1/visits/{visit_id}/presence-confirmations")
+    suspend fun answerPresence(
+        @Path("visit_id") visitId: String,
+        @Body request: com.fieldtrackpro.android.data.model.PresenceConfirmationRequest
+    ): Response<com.fieldtrackpro.android.data.model.PresenceConfirmationResult>
+
     @GET("api/v1/visits/{visit_id}/geo-logs")
     suspend fun getVisitGeoLogs(
         @Path("visit_id") visitId: String

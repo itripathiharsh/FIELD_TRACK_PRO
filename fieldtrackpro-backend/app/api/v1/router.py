@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from app.api.v1 import (
     health,
+    monitoring,
     auth,
     users,
     territories,
@@ -41,6 +42,7 @@ from app.api.v1 import (
 api_router = APIRouter()
 
 api_router.include_router(health.router, tags=["health"])
+api_router.include_router(monitoring.router)
 api_router.include_router(auth.router)
 api_router.include_router(account.router)
 api_router.include_router(organization.router)

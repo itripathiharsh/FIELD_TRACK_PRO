@@ -28,8 +28,8 @@ class FieldTrackApp : Application() {
             try {
                 TokenManager.getInstance(this)
                 val manager = OfflineQueueManager.getInstance(this)
-                val referenced = (manager.getQueue().map { it.outletProofPayload?.photoPath } +
-                    manager.getConflicts().map { it.pendingAction.outletProofPayload?.photoPath } +
+                val referenced = (manager.getQueue().flatMap { listOf(it.outletProofPayload?.photoPath, it.outletProofPayload?.originalPath) } +
+                    manager.getConflicts().flatMap { listOf(it.pendingAction.outletProofPayload?.photoPath, it.pendingAction.outletProofPayload?.originalPath) } +
                     com.fieldtrackpro.android.data.local.OutletProofDraftStore.create(this).allPhotoPaths())
                     .filterNotNull().toSet()
                 com.fieldtrackpro.android.data.local.OutletProofStore.pruneOrphaned(this, referenced)

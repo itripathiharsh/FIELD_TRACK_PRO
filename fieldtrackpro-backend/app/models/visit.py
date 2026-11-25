@@ -3,7 +3,8 @@ import enum
 import uuid
 from typing import Any, Optional
 from datetime import datetime
-from sqlalchemy import ForeignKey, Enum, DateTime, func, Boolean, String
+from decimal import Decimal
+from sqlalchemy import ForeignKey, Enum, DateTime, func, Boolean, String, Numeric
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from geoalchemy2 import Geography
 from app.database import Base
@@ -46,6 +47,13 @@ class Visit(Base):
     check_out_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     check_out_location: Mapped[Optional[Any]] = mapped_column(Geography(geometry_type="POINT", srid=4326), nullable=True)
     check_out_received_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Check-out GPS audit (3.4). Check-out is allowed anywhere; these record WHERE it happened and how good the fix was.
+    check_out_distance_m: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
+    check_out_accuracy_m: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 2), nullable=True)
+    # OK | OUTSIDE_RADIUS | POOR_ACCURACY | GPS_UNAVAILABLE | MOCK_LOCATION | NO_OUTLET_LOCATION; null = older rows.
+    check_out_gps_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    # MANUAL | REMINDER_NO | OFFLINE_SYNC | ADMIN; null = older rows / older app versions.
+    check_out_source: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(String(2000), nullable=True)
     synced: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))

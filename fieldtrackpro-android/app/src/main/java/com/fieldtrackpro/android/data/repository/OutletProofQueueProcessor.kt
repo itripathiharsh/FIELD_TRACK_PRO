@@ -27,6 +27,16 @@ sealed class OutletProofReplayOutcome {
 
     /** Will never succeed by retrying: caller moves it to conflicts so the user sees the server message. */
     data class Conflict(val conflict: SyncConflict) : OutletProofReplayOutcome()
+
+    /** Another upload of the SAME capture is running (worker vs. sync), or it was already finished: nothing to do. */
+    object Skipped : OutletProofReplayOutcome()
+}
+
+/** Process-wide guard: one network upload per capture (idempotency key) at a time. */
+object OutletProofUploadGuard {
+    private val inFlight = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    fun tryAcquire(key: String): Boolean = inFlight.add(key)
+    fun release(key: String) { inFlight.remove(key) }
 }
 
 /** Stale-capture conflicts carry this code in [SyncConflict.serverStatus]; the UI offers a RETAKE action for them. */
@@ -56,7 +66,25 @@ class OutletProofQueueProcessor(
     private val deleteFile: (String) -> Unit = { OutletProofStore.delete(it) }
 ) {
 
-    suspend fun replay(action: PendingAction): OutletProofReplayOutcome {
+    suspend fun replay(
+        action: PendingAction,
+        onProgress: ((sent: Long, total: Long) -> Unit)? = null
+    ): OutletProofReplayOutcome {
+        val guardKey = action.outletProofPayload?.idempotencyKey ?: action.id
+        if (!OutletProofUploadGuard.tryAcquire(guardKey)) return OutletProofReplayOutcome.Skipped
+        try {
+            // The other path may have finished it while we waited.
+            if (queue.getQueue().none { it.id == action.id }) return OutletProofReplayOutcome.Skipped
+            return replayLocked(action, onProgress)
+        } finally {
+            OutletProofUploadGuard.release(guardKey)
+        }
+    }
+
+    private suspend fun replayLocked(
+        action: PendingAction,
+        onProgress: ((sent: Long, total: Long) -> Unit)?
+    ): OutletProofReplayOutcome {
         val payload = action.outletProofPayload
             ?: return OutletProofReplayOutcome.Conflict(
                 SyncConflict(
@@ -67,7 +95,10 @@ class OutletProofQueueProcessor(
                 )
             )
         val path = payload.photoPath
-        val bytes = if (path.isNullOrBlank()) null else readFile(path)
+        // The compressed file is normally there; if it was lost, the preserved original is sent instead (the server
+        // re-encodes every photo anyway).
+        val bytes = (if (path.isNullOrBlank()) null else readFile(path))?.takeIf { it.isNotEmpty() }
+            ?: payload.originalPath?.let(readFile)?.takeIf { it.isNotEmpty() && it.size <= com.fieldtrackpro.android.utils.OutletProofRules.MAX_PHOTO_BYTES }
         if (bytes == null || bytes.isEmpty()) {
             return OutletProofReplayOutcome.Conflict(
                 SyncConflict(
@@ -80,7 +111,7 @@ class OutletProofQueueProcessor(
         }
 
         val response = try {
-            api.uploadOutletProof(OutletProofMultipart.build(payload, bytes))
+            api.uploadOutletProof(OutletProofMultipart.build(payload, bytes, onProgress))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -92,6 +123,7 @@ class OutletProofQueueProcessor(
             val proof = response.body() ?: return OutletProofReplayOutcome.Retry
             queue.removeAction(action.id)
             path?.let(deleteFile)
+            payload.originalPath?.let(deleteFile)
             return OutletProofReplayOutcome.Synced(proof)
         }
 
@@ -103,6 +135,7 @@ class OutletProofQueueProcessor(
             SyncErrorPolicy.isTransient(code) -> OutletProofReplayOutcome.Retry
             SyncErrorPolicy.classify(code) == SyncErrorClass.NOT_AVAILABLE -> {
                 path?.let(deleteFile)
+                payload.originalPath?.let(deleteFile)
                 OutletProofReplayOutcome.Conflict(
                     SyncConflict(
                         pendingAction = action,
@@ -116,6 +149,7 @@ class OutletProofQueueProcessor(
                 val err = ApiErrorParser.parse(code, errorBodyText ?: try { response.errorBody()?.string() } catch (e: Exception) { null })
                 // The photo can never be re-sent as is (stale, duplicate, rejected...): free the file now.
                 path?.let(deleteFile)
+                payload.originalPath?.let(deleteFile)
                 OutletProofReplayOutcome.Conflict(
                     SyncConflict(
                         pendingAction = action,

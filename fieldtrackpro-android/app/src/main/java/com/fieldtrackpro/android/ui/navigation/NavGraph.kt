@@ -344,11 +344,13 @@ fun NavGraph(
             route = Screen.CheckOut.route,
             arguments = listOf(
                 navArgument("visitId") { type = NavType.StringType },
-                navArgument("customerId") { type = NavType.StringType }
+                navArgument("customerId") { type = NavType.StringType },
+                navArgument("source") { type = NavType.StringType; nullable = true; defaultValue = null }
             )
         ) { backStackEntry ->
             val visitId = backStackEntry.arguments?.getString("visitId") ?: ""
             val customerId = backStackEntry.arguments?.getString("customerId") ?: ""
+            val checkoutSource = backStackEntry.arguments?.getString("source")
             if (visitId.isBlank()) {
                 LaunchedEffect(Unit) { navController.popBackStack() }
                 return@composable
@@ -356,6 +358,7 @@ fun NavGraph(
             CheckOutScreen(
                 visitId = visitId,
                 customerId = customerId,
+                source = checkoutSource,
                 viewModel = checkOutViewModel,
                 onNavigateBack = { navController.popBackStackSafely() },
                 onSuccess = { navController.popBackStack() }

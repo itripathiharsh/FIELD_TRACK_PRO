@@ -24,7 +24,9 @@ data class OutletProofRead(
     @SerializedName("image_url") val imageUrl: String? = null,
     @SerializedName("rejection_reason") val rejectionReason: String? = null,
     /** True when the system accepted this proof as the outlet's FIRST location (no admin review). */
-    @SerializedName("auto_accepted") val autoAccepted: Boolean = false
+    @SerializedName("auto_accepted") val autoAccepted: Boolean = false,
+    /** 3.4: seconds between capture and receipt when the photo arrived late via the retry queue (admin review). */
+    @SerializedName("upload_delay_s") val uploadDelayS: Int? = null
 )
 
 /** Multipart field names of POST /customers/outlet-proofs (single source of truth, unit-tested). */

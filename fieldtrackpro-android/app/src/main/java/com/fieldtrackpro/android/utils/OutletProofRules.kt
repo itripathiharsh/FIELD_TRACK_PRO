@@ -44,8 +44,22 @@ object OutletProofRules {
 
     const val MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
-    const val MAX_LONG_EDGE_PX = 1600
-    const val JPEG_QUALITY = 82
+    /**
+     * 3.4 reliable uploads: 1280 px / q80 (was 1600 / q82). Production p95 upload was 13 s with 8 uploads cut at 60 s on
+     * slow mobile data; a 1280 px JPEG is roughly 40% of the bytes and still clearly shows the shop front.
+     * If the result is still above [TARGET_UPLOAD_BYTES] it is re-encoded smaller (see buildPayload).
+     */
+    const val MAX_LONG_EDGE_PX = 1280
+    const val JPEG_QUALITY = 80
+    const val TARGET_UPLOAD_BYTES = 350 * 1024
+    const val FALLBACK_LONG_EDGE_PX = 1024
+    const val FALLBACK_JPEG_QUALITY = 70
+
+    /**
+     * Server (3.4): an EXISTING-outlet photo that arrives after the live window is still stored for admin review up
+     * to 72 h after capture. Stay well inside it.
+     */
+    const val LATE_UPLOAD_WINDOW_MS = 70L * 60 * 60 * 1000
 
     /** A new-outlet proof (UNATTACHED) is valid for 48 h on the server; stay well under it. */
     const val UNATTACHED_VALID_MS = 47L * 60 * 60 * 1000
@@ -86,6 +100,13 @@ object OutletProofRules {
         if (capturedAtEpochMs == null) return false
         val age = nowMs - capturedAtEpochMs
         return age in -30_000L..UPLOAD_SAFE_WINDOW_MS
+    }
+
+    /** Existing outlet: may this capture still be sent (live, or late for admin review)? */
+    fun isQueuedUploadAllowed(capturedAtEpochMs: Long?, nowMs: Long): Boolean {
+        if (capturedAtEpochMs == null) return false
+        val age = nowMs - capturedAtEpochMs
+        return age in -30_000L..LATE_UPLOAD_WINDOW_MS
     }
 
     /** True while a server-held UNATTACHED proof (new outlet) can still be claimed. */

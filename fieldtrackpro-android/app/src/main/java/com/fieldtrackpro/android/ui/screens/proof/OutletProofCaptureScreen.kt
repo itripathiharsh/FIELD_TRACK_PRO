@@ -352,7 +352,7 @@ fun OutletProofCaptureScreen(
     val shutterReady = shutterState is ShutterState.Ready && phase == CapturePhase.CAPTURING && cameraError == null
 
     fun cancel() {
-        captured?.photoPath?.let { OutletProofStore.delete(it) }
+        captured?.let { OutletProofStore.delete(it.photoPath); OutletProofStore.delete(it.originalPath) }
         vm.reset()
         onCancel()
     }
@@ -395,7 +395,7 @@ fun OutletProofCaptureScreen(
                 payload = captured!!,
                 onUse = { onConfirmed(captured!!) },
                 onRetake = {
-                    captured?.photoPath?.let { OutletProofStore.delete(it) }
+                    captured?.let { OutletProofStore.delete(it.photoPath); OutletProofStore.delete(it.originalPath) }
                     vm.retake()
                 }
             )
@@ -424,7 +424,11 @@ sealed class PayloadResult {
     data class Failed(val stage: String, val userMessage: String) : PayloadResult()
 }
 
-/** Downsamples (<=1600 px, JPEG q82) into the final private file and bundles it with the click-time fix. */
+/**
+ * Compresses the camera file for upload (<= 1280 px, q80; re-encoded at 1024 px / q70 if still above
+ * [OutletProofRules.TARGET_UPLOAD_BYTES]) into the final private file and bundles it with the click-time fix.
+ * 3.4: the ORIGINAL camera file is kept (renamed, app-private) until the photo is stored on the server.
+ */
 internal fun buildPayload(
     context: Context,
     raw: File,
@@ -437,17 +441,25 @@ internal fun buildPayload(
         if (!raw.isFile || raw.length() == 0L) {
             return PayloadResult.Failed("CAMERA_FILE", "The camera did not save the photo. Please try again.")
         }
-        val bytes = ImageDownsampler.downsample(
+        var bytes = ImageDownsampler.downsample(
             context, Uri.fromFile(raw), OutletProofRules.MAX_LONG_EDGE_PX, OutletProofRules.JPEG_QUALITY
         ) ?: return PayloadResult.Failed("DECODE", "The photo could not be read. Please retake it.")
+        if (bytes.size > OutletProofRules.TARGET_UPLOAD_BYTES) {
+            ImageDownsampler.downsample(
+                context, Uri.fromFile(raw), OutletProofRules.FALLBACK_LONG_EDGE_PX, OutletProofRules.FALLBACK_JPEG_QUALITY
+            )?.takeIf { it.size < bytes.size }?.let { bytes = it }
+        }
         val out = OutletProofStore.newFile(context, "proof")
         out.writeBytes(bytes)
+        val original = OutletProofStore.newFile(context, "orig")
+        val keptOriginal = raw.renameTo(original)
         PayloadResult.Ok(
             OutletProofPayload(
                 idempotencyKey = UUID.randomUUID().toString(),
                 customerId = customerId,
                 outletName = outletName,
                 photoPath = out.absolutePath,
+                originalPath = if (keptOriginal) original.absolutePath else null,
                 latitude = fix.latitude,
                 longitude = fix.longitude,
                 accuracyM = fix.accuracyM.toDouble(),

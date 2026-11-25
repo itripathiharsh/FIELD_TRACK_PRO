@@ -94,7 +94,10 @@ fun OutletProofCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = BrandNavy)
                     Spacer(Modifier.width(8.dp))
-                    Text("Uploading photo and GPS…", fontSize = 12.sp, color = TextSecondary)
+                    Text(
+                        if (ui.percent in 0..99) "Uploading photo and GPS… ${ui.percent}%" else if (ui.percent >= 100) "Uploaded, waiting for the server…" else "Uploading photo and GPS…",
+                        fontSize = 12.sp, color = TextSecondary
+                    )
                 }
             }
             is ProofUi.Uploaded -> {
@@ -110,7 +113,10 @@ fun OutletProofCard(
             }
             is ProofUi.Queued -> {
                 CaptureSummary(ui.payload)
-                InfoBox(queuedHint)
+                InfoBox(
+                    if (ui.retryAttempt > 0) "Upload pending: attempt ${ui.retryAttempt} did not get through (weak or no network). " +
+                        "The photo is safe on this phone and is retried automatically." else queuedHint
+                )
             }
             is ProofUi.Failed -> {
                 ui.payload?.let { CaptureSummary(it) }

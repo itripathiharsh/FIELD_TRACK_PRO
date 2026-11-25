@@ -3,6 +3,8 @@ from app.models.user import User, Role
 from app.models.territory import Territory
 from app.models.area import Area
 from app.models.employee import Employee
+from app.models.visit_presence import VisitPresenceConfirmation, PresenceResponse
+from app.models.system_alert import SystemAlert, AlertSeverity, AlertStatus
 from app.models.customer import Customer
 from app.models.visit import Visit, VisitStatus
 from app.models.refresh_token import RefreshToken
@@ -155,4 +157,9 @@ __all__ = [
     "TallySnapshotRun",
     "TallyManifestGuid",
     "SecurityAuditLog",
+    "VisitPresenceConfirmation",
+    "PresenceResponse",
+    "SystemAlert",
+    "AlertSeverity",
+    "AlertStatus",
 ]

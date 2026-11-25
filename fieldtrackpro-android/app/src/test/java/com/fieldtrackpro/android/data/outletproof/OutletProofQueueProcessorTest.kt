@@ -101,6 +101,7 @@ class OutletProofQueueProcessorTest {
         val e = Env()
         val a = action()
         e.api.behavior = { e.api.err(404) }
+        e.queue.enqueueAction(a)
         val out = e.processor.replay(a) as OutletProofReplayOutcome.Conflict
         assertEquals(ConflictType.VISIT_UNAVAILABLE, out.conflict.conflictType)
         assertTrue(out.conflict.message.contains("no longer available"))
@@ -113,6 +114,7 @@ class OutletProofQueueProcessorTest {
         e.queue.enqueueAction(a)
         e.api.behavior = { e.api.errCode(422, "OUTLET_PROOF_STALE_CAPTURE", "captured_at too old") }
 
+        e.queue.enqueueAction(a)
         val out = e.processor.replay(a) as OutletProofReplayOutcome.Conflict
         assertEquals("Photo was taken too long ago to verify. Please retake it at the outlet.", out.conflict.message)
         assertEquals(OUTLET_PROOF_STALE_STATUS, out.conflict.serverStatus)
@@ -131,6 +133,7 @@ class OutletProofQueueProcessorTest {
         val e = Env()
         val a = action()
         e.api.behavior = { e.api.errCode(409, "OUTLET_PROOF_ALREADY_PENDING") }
+        e.queue.enqueueAction(a)
         val out = e.processor.replay(a) as OutletProofReplayOutcome.Conflict
         assertTrue(out.conflict.message.contains("waiting for admin review"))
         assertFalse(out.conflict.isStaleOutletProof)
@@ -140,7 +143,8 @@ class OutletProofQueueProcessorTest {
     @Test
     fun missingPhotoFile_isConflictNotInfiniteRetry() = runBlocking {
         val e = Env(emptyMap())
-        val out = e.processor.replay(action()) as OutletProofReplayOutcome.Conflict
+        val queued = action().also { e.queue.enqueueAction(it) }
+        val out = e.processor.replay(queued) as OutletProofReplayOutcome.Conflict
         assertTrue(out.conflict.needsOutletRetake)
         assertEquals(OutletProofMessages.PHOTO_MISSING, out.conflict.message)
         assertTrue(e.api.uploads.isEmpty())
@@ -150,6 +154,7 @@ class OutletProofQueueProcessorTest {
     fun missingPayload_isConflict() = runBlocking {
         val e = Env()
         val broken = PendingAction(userId = user, visitId = "c1", actionType = PendingAction.TYPE_OUTLET_PROOF, latitude = 0.0, longitude = 0.0)
+        e.queue.enqueueAction(broken)
         assertTrue(e.processor.replay(broken) is OutletProofReplayOutcome.Conflict)
     }
 

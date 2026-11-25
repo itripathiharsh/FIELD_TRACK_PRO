@@ -1,0 +1,10 @@
+[Unit]
+Description=FieldTrack Pro external health probe (records outages for the API's monitoring job)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Runs as root only to read /etc/caddy/env and write /var/lib/fieldtrack/monitor; it changes nothing else.
+ExecStart=/opt/fieldtrack/current/deploy/ovh-vps/scripts/healthcheck.sh
+# Optional: Environment=HEALTHCHECK_WEBHOOK=https://<your alerting service inbound webhook>
+Nice=10

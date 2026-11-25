@@ -14,8 +14,10 @@ sealed class Screen(val route: String) {
     object CheckIn : Screen("check_in/{visitId}/{customerId}") {
         fun createRoute(visitId: String, customerId: String) = "check_in/$visitId/$customerId"
     }
-    object CheckOut : Screen("check_out/{visitId}/{customerId}") {
-        fun createRoute(visitId: String, customerId: String) = "check_out/$visitId/$customerId"
+    object CheckOut : Screen("check_out/{visitId}/{customerId}?source={source}") {
+        /** [source]: REMINDER_NO when opened from the "No, I have left" reminder answer; null = manual. */
+        fun createRoute(visitId: String, customerId: String, source: String? = null) =
+            "check_out/$visitId/$customerId" + (source?.let { "?source=$it" } ?: "")
     }
     object MediaUpload : Screen("media_upload/{visitId}") {
         fun createRoute(visitId: String) = "media_upload/$visitId"

@@ -50,8 +50,9 @@ class GeoVerificationLog(Base):
         server_default=GeoVerificationType.CHECK_IN.value,
     )
     attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    device_location: Mapped[Any] = mapped_column(Geography(geometry_type="POINT", srid=4326))
-    distance_from_customer_m: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    # Nullable since 3.4: a check-out without any GPS fix is still audited.
+    device_location: Mapped[Any] = mapped_column(Geography(geometry_type="POINT", srid=4326), nullable=True)
+    distance_from_customer_m: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     is_valid: Mapped[bool] = mapped_column(Boolean)
     failure_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(255), nullable=True)

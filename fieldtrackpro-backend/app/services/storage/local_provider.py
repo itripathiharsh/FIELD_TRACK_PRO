@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import uuid
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -58,7 +59,20 @@ class LocalStorageProvider(BaseStorageProvider):
     async def upload(self, file_bytes: bytes, storage_key: str, content_type: str) -> str:
         target_path = self._resolve_path(storage_key)
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        target_path.write_bytes(file_bytes)
+        # 3.4: atomic + durable. Write a temp file in the same directory, fsync it, then rename over the target, so
+        # a crash or a full disk never leaves a truncated photo that the database already points at.
+        tmp_path = target_path.with_name(f".{target_path.name}.{uuid.uuid4().hex}.part")
+        try:
+            with open(tmp_path, "wb") as fh:
+                fh.write(file_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, target_path)
+        except BaseException:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            finally:
+                raise
         return storage_key
 
     async def download(self, storage_key: str) -> bytes:

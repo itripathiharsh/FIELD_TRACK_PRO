@@ -21,6 +21,8 @@ class NotificationType(str, enum.Enum):
     PLANNED_VISIT_MISSED = "PLANNED_VISIT_MISSED"
     EMPLOYEE_SCHEDULE_CHANGED = "EMPLOYEE_SCHEDULE_CHANGED"
     PLANNED_VISIT_CANCELLED = "PLANNED_VISIT_CANCELLED"
+    # 3.4 monitoring: an operational incident for admins (see app/services/monitoring_service.py)
+    SYSTEM_ALERT = "SYSTEM_ALERT"
 
 
 class Notification(Base):

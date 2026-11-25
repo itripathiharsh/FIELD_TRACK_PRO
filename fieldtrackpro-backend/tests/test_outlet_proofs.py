@@ -260,7 +260,9 @@ async def test_capture_rejections(env, client, kwargs, status, code):
     cid = await make_customer(env)
     kwargs = dict(kwargs)
     if kwargs.get("captured") == "STALE":
-        kwargs["captured"] = iso_now(-200)
+        # 3.4: older than the live window but within the late-upload window is now stored for review
+        # (tests/test_ops_reliability_34.py); beyond the late window it is still STALE.
+        kwargs["captured"] = iso_now(-(settings.outlet_proof_late_upload_max_age_hours * 3600 + 120))
     if kwargs.get("captured") == "FUTURE":
         kwargs["captured"] = iso_now(+120)
     r = await upload(client, hdr(env["ua"].id), make_image(10), customer_id=cid, **kwargs)

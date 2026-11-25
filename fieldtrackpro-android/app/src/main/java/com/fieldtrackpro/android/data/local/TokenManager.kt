@@ -54,6 +54,12 @@ open class TokenManager(context: Context? = null, injectedPrefs: SharedPreferenc
                 sharedInstance ?: TokenManager(context.applicationContext).also { sharedInstance = it }
             }
 
+        /** Tests only (Robolectric has no Android Keystore): install an instance backed by in-memory prefs. */
+        @androidx.annotation.VisibleForTesting
+        internal fun installForTests(instance: TokenManager?) {
+            sharedInstance = instance
+        }
+
         private fun createPreferences(context: Context): SharedPreferences? {
             // SecurePrefs recovers from unreadable keystore/prefs state by resetting (user is logged out).
             val secure = SecurePrefs.create(context, PREFS_NAME) ?: return null

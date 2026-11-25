@@ -109,6 +109,9 @@ class OutletProof(Base):
 
     distance_from_verified_m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    # Seconds between capture and receipt when the photo arrived later than the live window (offline/retry
+    # queue). Such a proof is never auto-accepted; it waits for admin review. Null = arrived live.
+    upload_delay_s: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

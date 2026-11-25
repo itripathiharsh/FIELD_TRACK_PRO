@@ -43,7 +43,10 @@ class OutletProofDraftStore(private val prefs: SharedPreferences) {
     @Synchronized
     fun allPhotoPaths(): Set<String> = prefs.all.entries
         .filter { it.key.startsWith("draft_") }
-        .mapNotNull { (it.value as? String)?.let { j -> try { gson.fromJson(j, OutletProofPayload::class.java)?.photoPath } catch (e: Exception) { null } } }
+        .flatMap { e ->
+            val p = (e.value as? String)?.let { j -> try { gson.fromJson(j, OutletProofPayload::class.java) } catch (ex: Exception) { null } }
+            listOfNotNull(p?.photoPath, p?.originalPath)
+        }
         .toSet()
 
     companion object {

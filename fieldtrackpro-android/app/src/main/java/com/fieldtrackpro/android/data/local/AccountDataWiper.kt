@@ -48,7 +48,7 @@ class AccountDataWiper(
                 extraCleanup = {
                     // Anything no remaining queue entry (another user's) still references is removed regardless of age.
                     val remaining = queue.getQueue().flatMap { a ->
-                        a.paymentPayload?.proofPaths.orEmpty() + listOfNotNull(a.outletProofPayload?.photoPath)
+                        a.paymentPayload?.proofPaths.orEmpty() + listOfNotNull(a.outletProofPayload?.photoPath, a.outletProofPayload?.originalPath)
                     }.toSet()
                     PaymentProofStore.pruneOrphaned(app, remaining, maxAgeMs = 0L)
                     OutletProofStore.pruneOrphanedIn(File(app.filesDir, OutletProofStore.DIR), remaining, maxAgeMs = 0L)

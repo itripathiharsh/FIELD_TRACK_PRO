@@ -314,7 +314,7 @@ async def test_check_in_without_accuracy_m_is_rejected(
     assert resp.status_code == 422, "P0-4: check-in with no accuracy_m must be rejected, not silently accepted"
 
 
-async def test_check_out_without_accuracy_m_is_rejected(
+async def test_check_out_without_accuracy_m_is_accepted_and_flagged(
     client: AsyncClient, admin_headers, employee_headers, seeded_world, created_visits
 ):
     visit_id = await create_visit(
@@ -341,7 +341,10 @@ async def test_check_out_without_accuracy_m_is_rejected(
         },
         headers=employee_headers,
     )
-    assert resp.status_code == 422, "P0-4: check-out with no accuracy_m must be rejected, not silently accepted"
+    # 3.4: check-out is never blocked by GPS quality; a missing accuracy is recorded as POOR_ACCURACY instead
+    # (P0-4's "not silently accepted" still holds: it is labelled on the visit and in the audit log).
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["check_out_gps_status"] == "POOR_ACCURACY"
 
 
 async def test_check_in_far_from_site_is_rejected_and_state_unchanged(
@@ -429,7 +432,7 @@ async def test_poor_gps_accuracy_is_rejected(
 
 # --- Scenario 16: check-out uses the same geofence logic --------------------
 
-async def test_check_out_uses_same_geofence_rules(
+async def test_check_out_is_allowed_outside_the_geofence(
     client: AsyncClient, admin_headers, employee_headers, seeded_world, created_visits, db
 ):
     visit_id = await create_visit(
@@ -451,14 +454,13 @@ async def test_check_out_uses_same_geofence_rules(
         json={"latitude": 13.0827, "longitude": 80.2707, "accuracy_m": 8.0, "captured_at": _now_iso()},
         headers=employee_headers,
     )
-    assert far.status_code == 422, "check-out must enforce the geofence too"
-    assert db.fetch_one("SELECT status FROM visits WHERE id = %s", (visit_id,))["status"] == "IN_PROGRESS"
-
-    near = await client.post(
-        f"/api/v1/visits/{visit_id}/check-out", json=good, headers=employee_headers
-    )
-    assert near.status_code == 200, near.text
-    assert db.fetch_one("SELECT status FROM visits WHERE id = %s", (visit_id,))["status"] == "COMPLETED"
+    # 3.4 (approved spec): the geofence applies to check-in only. A far check-out completes the visit and is
+    # labelled OUTSIDE_RADIUS with the measured distance.
+    assert far.status_code == 200, far.text
+    assert far.json()["check_out_gps_status"] == "OUTSIDE_RADIUS"
+    assert far.json()["check_out_distance_m"] > 1000
+    row = db.fetch_one("SELECT status, check_out_gps_status FROM visits WHERE id = %s", (visit_id,))
+    assert row["status"] == "COMPLETED" and row["check_out_gps_status"] == "OUTSIDE_RADIUS"
 
 
 # --- Consistency between the two competing distance implementations ---------

@@ -25,7 +25,11 @@ data class PendingAction(
     // Only set for actionType == PAYMENT_CREATE. Nullable so pre-existing persisted entries still deserialize.
     @SerializedName("paymentPayload") val paymentPayload: PaymentQueuePayload? = null,
     // Only set for actionType == OUTLET_PROOF (live outlet photo + GPS bundle). Nullable: older entries still deserialize.
-    @SerializedName("outletProofPayload") val outletProofPayload: OutletProofPayload? = null
+    @SerializedName("outletProofPayload") val outletProofPayload: OutletProofPayload? = null,
+    // 3.4 check-out anywhere: true = no GPS fix (latitude/longitude are placeholders and are NOT sent).
+    @SerializedName("gpsUnavailable") val gpsUnavailable: Boolean = false,
+    // 3.4: why the check-out happened (MANUAL | REMINDER_NO); null for other actions / older entries.
+    @SerializedName("source") val source: String? = null
 ) {
     companion object {
         const val TYPE_PAYMENT_CREATE = "PAYMENT_CREATE"
@@ -85,6 +89,12 @@ class OfflineQueueManager internal constructor(
          * Prefer this over OfflineQueueManager(context); every read-modify-write is additionally serialised by the
          * process-wide [lock], so even directly constructed instances cannot lose each other's updates.
          */
+        /** Tests only. */
+        @androidx.annotation.VisibleForTesting
+        internal fun installForTests(instance: OfflineQueueManager?) {
+            sharedInstance = instance
+        }
+
         fun getInstance(context: Context): OfflineQueueManager =
             sharedInstance ?: synchronized(instanceLock) {
                 sharedInstance ?: OfflineQueueManager(context.applicationContext).also { manager ->
@@ -417,7 +427,7 @@ class OfflineQueueManager internal constructor(
         prefs.all.keys.filter { it.contains(QUARANTINE_SUFFIX) }.forEach { editor.remove(it) }
         editor.commit()
         (mine + myConflicts.map { it.pendingAction }).flatMap { a ->
-            (a.paymentPayload?.proofPaths.orEmpty()) + listOfNotNull(a.outletProofPayload?.photoPath)
+            (a.paymentPayload?.proofPaths.orEmpty()) + listOfNotNull(a.outletProofPayload?.photoPath, a.outletProofPayload?.originalPath)
         }
     }
 }

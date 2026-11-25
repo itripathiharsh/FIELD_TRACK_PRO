@@ -27,6 +27,7 @@ _NOTIFICATION_TITLES: dict[NotificationType, str] = {
     NotificationType.PLANNED_VISIT_MISSED: "Planned Visit Missed",
     NotificationType.EMPLOYEE_SCHEDULE_CHANGED: "Employee Schedule Changed",
     NotificationType.PLANNED_VISIT_CANCELLED: "Planned Visit Cancelled",
+    NotificationType.SYSTEM_ALERT: "System Alert",
 }
 
 

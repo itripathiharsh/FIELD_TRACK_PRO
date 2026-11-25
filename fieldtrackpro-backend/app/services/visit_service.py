@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 import os
 
+from app.config import settings
 from app.core.context import get_current_request_id
 from app.exceptions.custom import BaseAPIException, DuplicateVisitException
 from app.models.form_template import FormStatus, FormTemplate
@@ -605,47 +606,83 @@ async def check_in(
     return await repo.get_full(visit.id)
 
 
+# Check-out GPS labels (Visit.check_out_gps_status). Check-out is never blocked by any of them.
+CHECKOUT_GPS_OK = "OK"
+CHECKOUT_GPS_OUTSIDE_RADIUS = "OUTSIDE_RADIUS"
+CHECKOUT_GPS_POOR_ACCURACY = "POOR_ACCURACY"
+CHECKOUT_GPS_UNAVAILABLE = "GPS_UNAVAILABLE"
+CHECKOUT_GPS_MOCK = "MOCK_LOCATION"
+CHECKOUT_GPS_NO_OUTLET_LOCATION = "NO_OUTLET_LOCATION"
+
+
+def classify_checkout_gps(
+    *,
+    has_fix: bool,
+    is_mock: bool,
+    accuracy_m: float | None,
+    distance_m: float | None,
+    radius_m: float | None,
+    poor_accuracy_m: float,
+) -> str:
+    """Pure: the label recorded for a check-out fix (most serious first). Unit tested."""
+    if not has_fix:
+        return CHECKOUT_GPS_UNAVAILABLE
+    if is_mock:
+        return CHECKOUT_GPS_MOCK
+    if accuracy_m is None or accuracy_m <= 0 or accuracy_m > poor_accuracy_m:
+        return CHECKOUT_GPS_POOR_ACCURACY
+    if distance_m is None or radius_m is None:
+        return CHECKOUT_GPS_NO_OUTLET_LOCATION
+    if distance_m > radius_m:
+        return CHECKOUT_GPS_OUTSIDE_RADIUS
+    return CHECKOUT_GPS_OK
+
+
 async def check_out(
     visit_id: uuid.UUID,
     data: CheckOutRequest,
     current_user: User,
     session: AsyncSession,
 ) -> Visit:
-    from app.services.customer_service import verify_device_against_customer
+    """
+    Check-out (3.4): allowed ANYWHERE. The geofence applies to check-in only. The GPS fix, if any, is recorded
+    with its distance from the outlet and accuracy and labelled (OK / OUTSIDE_RADIUS / POOR_ACCURACY /
+    GPS_UNAVAILABLE / MOCK_LOCATION / NO_OUTLET_LOCATION) on the visit and in the immutable geo audit log.
+
+    Idempotent: the visit row is locked, a replayed idempotency key returns the same visit, and an already
+    COMPLETED visit is returned unchanged (a queued check-out synced after an online one never fails or duplicates).
+    """
+    from app.services.customer_service import measure_distance_to_customer
 
     req_id = get_current_request_id()
     visit = await get_visit_for_user(visit_id, current_user, session)
+    # Serialise concurrent check-outs of the same visit (phone retry + offline-queue replay racing).
+    await session.execute(select(Visit.id).where(Visit.id == visit.id).with_for_update())
+    await session.refresh(visit)
 
-    # Idempotency: if key matches any previous check-out attempt, replay the exact outcome
-    if data.idempotency_key:
-        geo_repo = GeoLogRepository(session)
-        existing_log = await geo_repo.get_by_idempotency_key(visit.id, data.idempotency_key)
-        if existing_log is not None:
-            if not existing_log.is_valid:
-                logger.warning(
-                    "event=visit_checkout result=rejected reason=%s idempotency_replay=true request_id=%s visit_id=%s",
-                    existing_log.failure_reason,
-                    req_id,
-                    visit.id,
-                )
-                raise BaseAPIException(
-                    status_code=422,
-                    detail=f"Check-out failed: {existing_log.failure_reason}",
-                    error_code="GEO_VERIFICATION_FAILED",
-                )
-            logger.info("event=visit_checkout result=success idempotency_replay=true request_id=%s visit_id=%s", req_id, visit.id)
-            return visit
-
+    geo_repo = GeoLogRepository(session)
     if visit.status == VisitStatus.COMPLETED:
-        return visit
+        replay = bool(data.idempotency_key) and (
+            await geo_repo.get_by_idempotency_key(visit.id, data.idempotency_key)
+        ) is not None
+        logger.info(
+            "event=visit_checkout result=already_completed idempotency_replay=%s request_id=%s visit_id=%s",
+            replay, req_id, visit.id,
+        )
+        await session.commit()
+        return await VisitRepository(session).get_full(visit.id)
 
-    if visit.status != VisitStatus.IN_PROGRESS:
+    checked_in = visit.status == VisitStatus.IN_PROGRESS or (
+        visit.status == VisitStatus.FLAGGED and visit.check_in_at is not None
+    )
+    if not checked_in:
         logger.warning(
             "event=visit_checkout result=rejected reason=CHECKIN_REQUIRED request_id=%s visit_id=%s current_status=%s",
             req_id,
             visit.id,
             visit.status.value if hasattr(visit.status, "value") else str(visit.status),
         )
+        await session.rollback()
         raise BaseAPIException(
             status_code=400,
             detail="Check-in is required before checking out",
@@ -654,100 +691,95 @@ async def check_out(
 
     assert_valid_transition(visit.status, VisitStatus.COMPLETED)
 
-    check_out_time = data.captured_at if data.captured_at else datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=timezone.utc)
+    check_out_time = data.captured_at if data.captured_at.tzinfo else data.captured_at.replace(tzinfo=timezone.utc)
+    # A device clock far in the future must not create a check-out "after" now; clamp to server receipt time.
+    if check_out_time > now + timedelta(minutes=5):
+        check_out_time = now
     if visit.check_in_at is not None:
         cin = visit.check_in_at if visit.check_in_at.tzinfo else visit.check_in_at.replace(tzinfo=timezone.utc)
-        cout = check_out_time if check_out_time.tzinfo else check_out_time.replace(tzinfo=timezone.utc)
-        if cout < cin:
+        if check_out_time < cin:
             logger.warning(
                 "event=visit_checkout result=rejected reason=INVALID_VISIT_DURATION request_id=%s visit_id=%s",
                 req_id,
                 visit.id,
             )
+            await session.rollback()
             raise BaseAPIException(
                 status_code=422,
                 detail="Check-out time cannot be earlier than check-in time",
                 error_code="INVALID_VISIT_DURATION",
             )
 
+    has_fix = data.latitude is not None and data.longitude is not None
     customer = await get_customer(visit.customer_id, session)
-    if customer.location is None:
-        logger.warning(
-            "event=visit_checkout result=rejected reason=OUTLET_LOCATION_NOT_CONFIGURED request_id=%s visit_id=%s customer_id=%s",
-            req_id,
-            visit.id,
-            visit.customer_id,
-        )
-        raise BaseAPIException(
-            status_code=422,
-            detail="Outlet location is not configured.",
-            error_code="OUTLET_LOCATION_NOT_CONFIGURED",
-        )
-
-    # FT-004: identical geofence rules as check-in, same PostGIS distance.
-    geo_res = await verify_device_against_customer(
-        customer,
-        session,
-        device_lat=data.latitude,
-        device_lng=data.longitude,
+    distance_m: float | None = None
+    if has_fix and customer.location is not None:
+        distance_m = await measure_distance_to_customer(customer, data.latitude, data.longitude, session)
+    radius_m = (
+        float(customer.geofence_radius_m)
+        if customer.location is not None and customer.geofence_radius_m
+        else None
+    )
+    gps_status = classify_checkout_gps(
+        has_fix=has_fix,
+        is_mock=bool(data.is_mock_location),
         accuracy_m=data.accuracy_m,
-        is_mock_location=data.is_mock_location,
-        captured_at=data.captured_at,
+        distance_m=distance_m,
+        radius_m=radius_m,
+        poor_accuracy_m=settings.checkout_poor_accuracy_m,
     )
+    source = data.source or "MANUAL"
 
-    geo_repo = GeoLogRepository(session)
-    log = GeoVerificationLog(
-        visit_id=visit.id,
-        verification_type=GeoVerificationType.CHECK_OUT,
-        device_location=f"SRID=4326;POINT({data.longitude} {data.latitude})",
-        distance_from_customer_m=geo_res.distance_m,
-        is_valid=geo_res.is_valid,
-        failure_reason=geo_res.failure_reason,
-        idempotency_key=data.idempotency_key,
+    point = f"SRID=4326;POINT({data.longitude} {data.latitude})" if has_fix else None
+    await geo_repo.add(
+        GeoVerificationLog(
+            visit_id=visit.id,
+            verification_type=GeoVerificationType.CHECK_OUT,
+            device_location=point,
+            distance_from_customer_m=distance_m,
+            # The audit row records that the check-out was ACCEPTED; the GPS quality is in decision/failure_reason.
+            is_valid=True,
+            failure_reason=None if gps_status == CHECKOUT_GPS_OK else f"CHECKOUT_{gps_status}",
+            idempotency_key=data.idempotency_key,
+            accuracy_m=data.accuracy_m,
+            decision="ACCEPTED",
+            device_captured_at=data.location_captured_at or data.captured_at,
+            is_offline=source == "OFFLINE_SYNC",
+        )
     )
-    await geo_repo.add(log)
-
-    if not geo_res.is_valid:
-        fail_count = await geo_repo.count_failed_for_visit(visit.id)
-        if fail_count >= GEO_FAILURE_THRESHOLD:
-            visit.status = VisitStatus.FLAGGED
-            session.add(visit)
-        await geo_repo.commit()
-        logger.warning(
-            "event=visit_checkout result=rejected reason=%s request_id=%s visit_id=%s employee_id=%s customer_id=%s distance_m=%s accuracy_m=%s",
-            geo_res.failure_reason,
-            req_id,
-            visit.id,
-            visit.employee_id,
-            visit.customer_id,
-            geo_res.distance_m,
-            data.accuracy_m,
-        )
-        raise BaseAPIException(
-            status_code=422,
-            detail=f"Check-out failed: {geo_res.failure_reason}",
-            error_code="GEO_VERIFICATION_FAILED",
-        )
 
     visit.status = VisitStatus.COMPLETED
-    visit.check_out_at = data.captured_at if data.captured_at else datetime.now(tz=timezone.utc)
-    visit.check_out_received_at = datetime.now(tz=timezone.utc)
-    visit.check_out_location = f"SRID=4326;POINT({data.longitude} {data.latitude})"
+    visit.check_out_at = check_out_time
+    visit.check_out_received_at = now
+    visit.check_out_location = point
+    visit.check_out_distance_m = round(distance_m, 2) if distance_m is not None else None
+    visit.check_out_accuracy_m = round(data.accuracy_m, 2) if data.accuracy_m is not None else None
+    visit.check_out_gps_status = gps_status
+    visit.check_out_source = source
     if data.notes is not None:
         visit.notes = data.notes
     session.add(visit)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Same idempotency key raced in through another request: the winner already completed the visit.
+        await session.rollback()
+        return await VisitRepository(session).get_full(visit.id)
 
     logger.info(
-        "event=visit_checkout result=success request_id=%s visit_id=%s employee_id=%s customer_id=%s",
+        "event=visit_checkout result=success request_id=%s visit_id=%s employee_id=%s customer_id=%s "
+        "gps_status=%s distance_m=%s accuracy_m=%s source=%s",
         req_id,
         visit.id,
         visit.employee_id,
         visit.customer_id,
+        gps_status,
+        None if distance_m is None else round(distance_m, 1),
+        data.accuracy_m,
+        source,
     )
-
-    repo = VisitRepository(session)
-    return await repo.get_full(visit.id)
+    return await VisitRepository(session).get_full(visit.id)
 
 
 async def get_visit_geo_logs(

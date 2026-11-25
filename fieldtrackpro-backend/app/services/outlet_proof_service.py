@@ -115,8 +115,15 @@ def validate_capture(
     captured_at: datetime,
     is_mock_location: bool | None,
     now: datetime | None = None,
-) -> None:
-    """Server-side live-capture rules. Raises BaseAPIException with a stable error_code."""
+    allow_late: bool = False,
+) -> int | None:
+    """
+    Server-side live-capture rules. Raises BaseAPIException with a stable error_code.
+
+    Returns None for a live capture. With ``allow_late`` (3.4 upload retry queue) a capture older than the live
+    window but within ``outlet_proof_late_upload_max_age_hours`` is accepted and its delay in seconds is returned:
+    the caller then stores it for admin review only (never auto-accepted). Anything older is still STALE.
+    """
     now = now or _now()
     if is_mock_location is None:
         raise _err(422, "OUTLET_PROOF_MOCK_FLAG_REQUIRED", "is_mock_location is required.")
@@ -136,14 +143,18 @@ def validate_capture(
     if not (INDIA_LAT_MIN <= latitude <= INDIA_LAT_MAX and INDIA_LON_MIN <= longitude <= INDIA_LON_MAX):
         raise _err(422, "OUTLET_PROOF_OUTSIDE_INDIA", "The captured location is outside India.")
     age = (now - captured_at).total_seconds()
+    if age < -settings.outlet_proof_future_tolerance_seconds:
+        raise _err(422, "OUTLET_PROOF_FUTURE_CAPTURE", "captured_at is in the future. Check the device clock.")
     if age > settings.outlet_proof_max_age_seconds:
+        late_limit_s = settings.outlet_proof_late_upload_max_age_hours * 3600
+        if allow_late and late_limit_s > 0 and age <= late_limit_s:
+            return int(age)
         raise _err(
             422,
             "OUTLET_PROOF_STALE_CAPTURE",
             "The photo was not captured live (too old). Take the photo again right at the outlet.",
         )
-    if age < -settings.outlet_proof_future_tolerance_seconds:
-        raise _err(422, "OUTLET_PROOF_FUTURE_CAPTURE", "captured_at is in the future. Check the device clock.")
+    return None
 
 
 def reencode_image(raw: bytes) -> bytes:
@@ -259,7 +270,10 @@ async def create_outlet_proof(
 
     # 1. Capture rules (cheap, before reading the image).
     captured_at = parse_captured_at(captured_at_raw)
-    validate_capture(latitude, longitude, accuracy_m, captured_at, is_mock_location)
+    # Existing outlets only: a new-outlet proof feeds an online prospect submission and must stay live.
+    upload_delay_s = validate_capture(
+        latitude, longitude, accuracy_m, captured_at, is_mock_location, allow_late=customer_id is not None
+    )
     assert latitude is not None and longitude is not None and accuracy_m is not None
 
     # 2. Target + scope. Employees: in-scope outlets only (404 otherwise, same as other customer routes).
@@ -302,6 +316,8 @@ async def create_outlet_proof(
         if not verified:
             kind, status = OutletProofKind.INITIAL.value, OutletProofStatus.PENDING.value
         elif distance is not None and distance <= settings.outlet_proof_confirm_radius_m:
+            # Also for a late (queued) photo: a confirmation at the verified spot changes no location data;
+            # upload_delay_s on the row shows the admin it arrived late.
             kind, status = OutletProofKind.CONFIRMATION.value, OutletProofStatus.CONFIRMED.value
         else:
             kind, status = OutletProofKind.CHANGE_REQUEST.value, OutletProofStatus.PENDING.value
@@ -362,13 +378,15 @@ async def create_outlet_proof(
         submitted_by_employee_id=employee.id if employee else None,
         distance_from_verified_m=distance,
         idempotency_key=idempotency_key,
+        upload_delay_s=upload_delay_s,
     )
     session.add(proof)
     try:
         if customer is not None and kind == OutletProofKind.INITIAL.value:
             customer.location_status = "PENDING_APPROVAL"
         await session.flush()
-        if customer is not None:
+        # A late (queued) photo is never auto-accepted: it waits for an admin.
+        if customer is not None and upload_delay_s is None:
             if not await _maybe_accept_first_location(session, customer, proof):
                 await _maybe_auto_verify(session, customer, proof)
         await session.commit()
@@ -388,8 +406,9 @@ async def create_outlet_proof(
     await flush_post_commit_notifications(session)
 
     logger.info(
-        "event=outlet_proof_upload result=success request_id=%s proof_id=%s customer_id=%s kind=%s status=%s accuracy_m=%s",
-        req_id, proof.id, proof.customer_id, proof.kind, proof.status, proof.accuracy_m,
+        "event=outlet_proof_upload result=success request_id=%s proof_id=%s customer_id=%s kind=%s status=%s accuracy_m=%s "
+        "size_bytes=%s upload_delay_s=%s",
+        req_id, proof.id, proof.customer_id, proof.kind, proof.status, proof.accuracy_m, len(jpeg), upload_delay_s,
     )
     return proof
 
@@ -827,6 +846,7 @@ def _base_read(proof: OutletProof, names: dict, image_url: str | None) -> Outlet
         submitted_by=proof.submitted_by,
         submitted_by_name=names.get(proof.submitted_by),
         distance_from_verified_m=proof.distance_from_verified_m,
+        upload_delay_s=proof.upload_delay_s,
         reviewed_by=proof.reviewed_by,
         reviewed_at=proof.reviewed_at,
         rejection_reason=proof.rejection_reason,

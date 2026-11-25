@@ -8,6 +8,7 @@ Handles:
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -22,6 +23,7 @@ MISSED_VISIT_JOB_ID = "missed_visit_sweep"
 SECURITY_CLEANUP_JOB_ID = "security_records_cleanup"
 TALLY_STUCK_JOB_ID = "tally_stuck_alert"
 OUTLET_PROOF_CLEANUP_JOB_ID = "outlet_proof_cleanup"
+MONITORING_JOB_ID = "monitoring_checks"
 
 _scheduler: AsyncIOScheduler | None = None
 
@@ -81,6 +83,18 @@ async def _run_outlet_proof_cleanup() -> None:
         except Exception:
             await session.rollback()
             logger.exception("[scheduler] outlet proof cleanup failed")
+
+
+async def _run_monitoring_checks() -> None:
+    """3.4: evaluate the health checks and open/update/resolve system alerts (deduplicated)."""
+    from app.services.monitoring_service import run_monitoring_cycle
+
+    async with AsyncSessionLocal() as session:
+        try:
+            await run_monitoring_cycle(session)
+        except Exception:
+            await session.rollback()
+            logger.exception("[scheduler] monitoring checks failed")
 
 
 def start_scheduler() -> AsyncIOScheduler | None:
@@ -153,6 +167,20 @@ def start_scheduler() -> AsyncIOScheduler | None:
         coalesce=True,
         misfire_grace_time=600,
     )
+
+    # 5. Monitoring & alerts (3.4) - every monitoring_interval_minutes
+    if settings.monitoring_enabled:
+        _scheduler.add_job(
+            _run_monitoring_checks,
+            trigger="interval",
+            minutes=max(1, settings.monitoring_interval_minutes),
+            id=MONITORING_JOB_ID,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=300,
+            next_run_time=datetime.now(tz=timezone.utc) + timedelta(seconds=60),
+        )
 
     _scheduler.start()
     logger.info("[scheduler] started; missed-visit sweep (*/15 min) and security cleanup (daily 03:00 UTC) active")

@@ -243,72 +243,89 @@ class VisitRepository(
         }
     }
 
+    /**
+     * Check-out (3.4) is allowed anywhere: [latitude]/[longitude]/[accuracyM] may be null when there is no GPS fix.
+     * The same [idempotencyKey] is used for the online attempt AND the queued copy (the queue entry's id), so a lost
+     * response followed by a replay can never complete the visit twice; the server also returns an already
+     * completed visit unchanged.
+     */
     suspend fun checkOut(
         visitId: String,
-        latitude: Double,
-        longitude: Double,
+        latitude: Double?,
+        longitude: Double?,
         capturedAtMillis: Long,
-        accuracyM: Double,
+        accuracyM: Double?,
         isMock: Boolean = false,
         notes: String? = null,
         isOfflineMode: Boolean = false,
         skipEnqueueOnFailure: Boolean = false,
         idempotencyKey: String? = null,
+        source: String? = null,
+        locationCapturedAtMillis: Long? = null,
     ): Resource<VisitDto> {
         val currentUserId = tokenManager?.getUserId()
         val key = idempotencyKey ?: UUID.randomUUID().toString()
+        val hasFix = latitude != null && longitude != null
+        fun queued(): PendingAction = PendingAction(
+            id = key,
+            userId = currentUserId,
+            visitId = visitId,
+            actionType = "CHECK_OUT",
+            latitude = latitude ?: 0.0,
+            longitude = longitude ?: 0.0,
+            timestamp = capturedAtMillis,
+            notes = notes,
+            accuracyM = accuracyM,
+            isMockLocation = isMock,
+            gpsUnavailable = !hasFix,
+            source = source
+        )
         if (isOfflineMode) {
-            offlineQueueManager.enqueueAction(
-                PendingAction(
-                    userId = currentUserId,
-                    visitId = visitId,
-                    actionType = "CHECK_OUT",
-                    latitude = latitude,
-                    longitude = longitude,
-                    timestamp = capturedAtMillis,
-                    notes = notes,
-                    accuracyM = accuracyM,
-                    isMockLocation = isMock
-                )
-            )
+            offlineQueueManager.enqueueAction(queued())
             return Resource.Error("Network offline. Action queued for sync.", isQueued = true)
         }
 
         return try {
             val req = CheckOutRequest(
-                latitude = latitude,
-                longitude = longitude,
-                accuracyM = accuracyM,
+                latitude = if (hasFix) latitude else null,
+                longitude = if (hasFix) longitude else null,
+                accuracyM = if (hasFix) accuracyM else null,
                 isMockLocation = isMock,
                 capturedAt = Instant.ofEpochMilli(capturedAtMillis).toString(),
+                locationCapturedAt = locationCapturedAtMillis?.let { Instant.ofEpochMilli(it).toString() },
                 idempotencyKey = key,
                 notes = notes,
+                source = source,
             )
             val response = visitApi.checkOut(visitId, req)
             if (response.isSuccessful && response.body() != null) {
                 Resource.Success(response.body()!!)
+            } else if (!skipEnqueueOnFailure && SyncErrorPolicy.isTransient(response.code())) {
+                // 5xx/408/429: the server may not have it; keep it queued (same key) instead of losing it.
+                offlineQueueManager.enqueueAction(queued())
+                Resource.Error("Server busy during check-out. Queued for sync.", response.code(), isQueued = true)
             } else {
                 val errBody = response.errorBody()?.string() ?: "Check-out failed"
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Check-out rejected (${response.code()}): $errBody"), response.code())
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (!skipEnqueueOnFailure) {
-                offlineQueueManager.enqueueAction(
-                    PendingAction(
-                        userId = currentUserId,
-                        visitId = visitId,
-                        actionType = "CHECK_OUT",
-                        latitude = latitude,
-                        longitude = longitude,
-                        timestamp = capturedAtMillis,
-                        notes = notes,
-                        accuracyM = accuracyM,
-                        isMockLocation = isMock
-                    )
-                )
+                offlineQueueManager.enqueueAction(queued())
             }
             Resource.Error("Network error during check-out. Queued for offline sync.", isQueued = true)
         }
+    }
+
+    /** 3.4: my checked-in, not checked-out visits (any day). */
+    suspend fun getMyOpenVisits(): Resource<List<VisitDto>> = try {
+        val r = visitApi.getMyOpenVisits()
+        if (r.isSuccessful && r.body() != null) Resource.Success(r.body()!!) else Resource.Error("HTTP ${r.code()}", r.code())
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Resource.Error("Network error")
     }
 
     suspend fun verifyLocation(
@@ -413,6 +430,7 @@ class VisitRepository(
                     is OutletProofReplayOutcome.Synced -> syncedCount++
                     is OutletProofReplayOutcome.AuthExpired -> return pausedResult()
                     is OutletProofReplayOutcome.Retry -> retryableFailures++
+                    is OutletProofReplayOutcome.Skipped -> Unit // the dedicated upload worker has it
                     is OutletProofReplayOutcome.Conflict -> {
                         offlineQueueManager.moveToConflict(outcome.conflict)
                         conflicts.add(outcome.conflict)
@@ -461,6 +479,13 @@ class VisitRepository(
 
                 if (visitStatus is Resource.Success) {
                     val visit = visitStatus.data
+                    if (action.actionType == "CHECK_OUT" && visit.status == "COMPLETED") {
+                        // Already checked out on the server (this same check-out whose response was lost, or one
+                        // made elsewhere). Idempotent: drop the queued copy instead of raising a conflict.
+                        offlineQueueManager.removeAction(action.id)
+                        syncedCount++
+                        continue
+                    }
                     val conflict = detectConflict(action, visit.status)
                     if (conflict != null) {
                         offlineQueueManager.saveConflict(conflict)
@@ -514,14 +539,17 @@ class VisitRepository(
                 }
                 else -> {
                     checkOut(
-                        action.visitId, action.latitude, action.longitude,
+                        action.visitId,
+                        if (action.gpsUnavailable) null else action.latitude,
+                        if (action.gpsUnavailable) null else action.longitude,
                         capturedAtMillis = action.timestamp,
-                        accuracyM = action.accuracyM ?: 0.0,
+                        accuracyM = if (action.gpsUnavailable) null else action.accuracyM,
                         isMock = action.isMockLocation,
                         notes = action.notes,
                         isOfflineMode = false,
                         idempotencyKey = action.id,
                         skipEnqueueOnFailure = true,
+                        source = "OFFLINE_SYNC",
                     )
                 }
             }

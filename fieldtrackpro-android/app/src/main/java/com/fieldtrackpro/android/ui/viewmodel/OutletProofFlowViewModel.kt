@@ -14,6 +14,8 @@ import com.fieldtrackpro.android.data.repository.OutletProofMessages
 import com.fieldtrackpro.android.data.repository.OutletProofOutcome
 import com.fieldtrackpro.android.data.repository.OutletProofSubmitter
 import com.fieldtrackpro.android.utils.OutletProofRules
+import com.fieldtrackpro.android.workers.OutletProofUploadWorker
+import com.fieldtrackpro.android.workers.ProofUploadStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,13 +29,14 @@ sealed class ProofUi {
     /** Nothing captured yet. */
     object Empty : ProofUi()
 
-    data class Uploading(val payload: OutletProofPayload) : ProofUi()
+    /** [percent] 0..100 while bytes are sent, -1 = starting / unknown. */
+    data class Uploading(val payload: OutletProofPayload, val percent: Int = -1) : ProofUi()
 
     /** Stored on the server (new outlet: UNATTACHED, waiting for the prospect submit). */
     data class Uploaded(val payload: OutletProofPayload, val proof: OutletProofRead) : ProofUi()
 
-    /** Existing outlet, offline: saved on the device, uploads when connectivity returns. */
-    data class Queued(val payload: OutletProofPayload) : ProofUi()
+    /** Existing outlet: saved on the device, the background upload retries until it succeeds. */
+    data class Queued(val payload: OutletProofPayload, val retryAttempt: Int = 0) : ProofUi()
 
     /**
      * [canRetry]: the SAME capture can be re-sent (still fresh, e.g. new outlet while offline).
@@ -56,12 +59,15 @@ class OutletProofFlowViewModel(application: Application) : AndroidViewModel(appl
 
     private val tokenManager = TokenManager.getInstance(application)
     private val draftStore = OutletProofDraftStore.create(application)
+    private val queue = OfflineQueueManager.getInstance(application)
     private val submitter by lazy {
         OutletProofSubmitter(
             api = ApiClient.createOutletProofApi(tokenManager),
-            queue = OfflineQueueManager.getInstance(application)
+            queue = queue,
+            scheduleUpload = { action -> OutletProofUploadWorker.enqueue(application, action) }
         )
     }
+    private var observeJob: kotlinx.coroutines.Job? = null
 
     private val _ui = MutableStateFlow<ProofUi>(ProofUi.Empty)
     val ui: StateFlow<ProofUi> = _ui.asStateFlow()
@@ -87,6 +93,14 @@ class OutletProofFlowViewModel(application: Application) : AndroidViewModel(appl
         this.customerId = customerId
         this.outletName = outletName
         val uid = userId() ?: return
+        if (customerId != null) {
+            // 3.4: a photo of this outlet still waiting in the upload queue: show its live status.
+            queue.getQueueForUser(uid).firstOrNull { it.isOutletProof && it.outletProofPayload?.customerId == customerId }
+                ?.let { action ->
+                    action.outletProofPayload?.let { observeUpload(it, action) }
+                    return
+                }
+        }
         val draft = draftStore.get(uid, customerId) ?: return
         val now = System.currentTimeMillis()
         val file = draft.photoPath?.let { File(it) }
@@ -96,6 +110,9 @@ class OutletProofFlowViewModel(application: Application) : AndroidViewModel(appl
                 file?.isFile == true ->
                 _ui.value = ProofUi.Uploaded(draft, OutletProofRead(id = draft.serverProofId, status = "UNATTACHED"))
             file?.isFile == true && OutletProofRules.isUploadFresh(draft.capturedAtEpochMs, now) ->
+                upload(draft)
+            // 3.4: an existing outlet's photo is never discarded for being late; the server keeps it for review.
+            file?.isFile == true && customerId != null && OutletProofRules.isQueuedUploadAllowed(draft.capturedAtEpochMs, now) ->
                 upload(draft)
             else -> {
                 // Stale or file gone: the server would reject it; only a new photo helps.
@@ -116,7 +133,10 @@ class OutletProofFlowViewModel(application: Application) : AndroidViewModel(appl
     fun retryUpload() {
         val cur = _ui.value
         val payload = (cur as? ProofUi.Failed)?.payload ?: return
-        if (!OutletProofRules.isUploadFresh(payload.capturedAtEpochMs, System.currentTimeMillis())) {
+        val now = System.currentTimeMillis()
+        val sendable = OutletProofRules.isUploadFresh(payload.capturedAtEpochMs, now) ||
+            (!payload.customerId.isNullOrBlank() && OutletProofRules.isQueuedUploadAllowed(payload.capturedAtEpochMs, now))
+        if (!sendable) {
             discardFiles(payload)
             userId()?.let { draftStore.clear(it, customerId) }
             _ui.value = ProofUi.Failed(OutletProofMessages.STALE_CAPTURE, null, canRetry = false, retakeRequired = true)
@@ -145,6 +165,11 @@ class OutletProofFlowViewModel(application: Application) : AndroidViewModel(appl
                         _ui.value = ProofUi.Uploaded(payload, outcome.proof)
                     }
                 }
+                is OutletProofOutcome.Enqueued -> {
+                    // The queue owns the file now; the worker uploads it and we follow its progress.
+                    if (uid != null) draftStore.clear(uid, customerId)
+                    observeUpload(payload, outcome.action)
+                }
                 is OutletProofOutcome.SavedOffline -> {
                     // The offline queue owns the file now.
                     if (uid != null) draftStore.clear(uid, customerId)
@@ -159,6 +184,34 @@ class OutletProofFlowViewModel(application: Application) : AndroidViewModel(appl
                     _ui.value = ProofUi.Failed(outcome.message, null, canRetry = false, retakeRequired = outcome.retakeRequired)
                 }
             }
+        }
+    }
+
+    /** Mirrors the WorkManager upload job of [action] into [ui] (progress, retrying, done, failed). */
+    private fun observeUpload(payload: OutletProofPayload, action: com.fieldtrackpro.android.data.local.PendingAction) {
+        val key = payload.idempotencyKey ?: action.id
+        observeJob?.cancel()
+        _ui.value = ProofUi.Uploading(payload)
+        observeJob = viewModelScope.launch {
+            androidx.work.WorkManager.getInstance(getApplication())
+                .getWorkInfosForUniqueWorkFlow(OutletProofUploadWorker.uniqueName(key))
+                .collect { infos ->
+                    when (val st = ProofUploadStatus.from(infos.lastOrNull())) {
+                        null -> if (infos.isEmpty()) {
+                            // No job (e.g. scheduled before 3.4): the periodic sync still owns it.
+                            if (queue.getQueue().any { it.id == action.id }) {
+                                OutletProofUploadWorker.enqueue(getApplication(), action)
+                            }
+                        }
+                        ProofUploadStatus.Pending -> _ui.value = ProofUi.Uploading(payload)
+                        is ProofUploadStatus.Uploading -> _ui.value = ProofUi.Uploading(payload, st.percent)
+                        is ProofUploadStatus.Retrying -> _ui.value = ProofUi.Queued(payload, st.attempt)
+                        is ProofUploadStatus.Done -> _ui.value =
+                            st.proof?.let { ProofUi.Uploaded(payload, it) } ?: ProofUi.Uploaded(payload, OutletProofRead(id = "", status = "PENDING"))
+                        is ProofUploadStatus.Failed -> _ui.value =
+                            ProofUi.Failed(st.message, null, canRetry = false, retakeRequired = st.retakeRequired)
+                    }
+                }
         }
     }
 
@@ -182,7 +235,11 @@ class OutletProofFlowViewModel(application: Application) : AndroidViewModel(appl
     }
 
     private fun discardFiles(payload: OutletProofPayload) {
+        // Never delete a capture the upload queue still owns (it would be lost before reaching the server).
+        val key = payload.idempotencyKey
+        if (key != null && queue.getQueue().any { it.isOutletProof && it.outletProofPayload?.idempotencyKey == key }) return
         OutletProofStore.delete(payload.photoPath)
+        OutletProofStore.delete(payload.originalPath)
     }
 
     override fun onCleared() {

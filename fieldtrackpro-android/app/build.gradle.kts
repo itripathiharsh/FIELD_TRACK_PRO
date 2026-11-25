@@ -51,8 +51,9 @@ fun buildConfigString(value: String): String =
 // 6 / 1.3.0: premium UI (design system v2, new mark), workday GPS/permission fixes, release URL guard. (5 / 1.2.0 was the
 // landing-page debug build.)
 // 7 / 1.4.0: accuracy-aware check-in, camera/GPS/outlet-photo/payment fixes, media previews, admin check-in verification.
-val appVersionCode = 7
-val appVersionName = "1.4.0"
+// 8 / 1.5.0: check-out reminders (WorkManager), check-out anywhere, background photo uploads with retry/progress.
+val appVersionCode = 8
+val appVersionName = "1.5.0"
 
 val releaseStoreFile = configValue("RELEASE_STORE_FILE")
 val releaseStorePassword = configValue("RELEASE_STORE_PASSWORD")
@@ -226,6 +227,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     // Test-only: JVM rendering of Compose screens for design-review screenshots.
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.work.testing)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)

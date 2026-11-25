@@ -17,6 +17,9 @@ from app.models.user import Role
 from app.models.visit import VisitStatus, VisitType
 from app.schemas.geo import GeoVerificationLogRead
 from app.schemas.visit import (
+    PresenceConfirmationCreate,
+    PresenceConfirmationRead,
+    PresenceConfirmationResult,
     AdHocVisitCreate,
     BulkVisitCreate,
     CheckInRequest,
@@ -162,6 +165,26 @@ async def my_today_visits(
     return visits
 
 
+@router.get("/me/open", response_model=list[VisitRead])
+async def my_open_visits(
+    response: Response,
+    current_user: CurrentUser,
+    session: DbSession,
+):
+    """
+    Employee (3.4): every visit of mine that is checked in and not yet checked out, from any day. The app uses it
+    to (re)build its check-out reminders and to drop reminders for visits closed elsewhere.
+    The reminder interval (minutes) is returned in X-Checkout-Reminder-Minutes.
+    """
+    from app.config import settings
+    from app.services import checkout_reminder_service
+
+    visits = await checkout_reminder_service.list_open_visits_for_employee(current_user, session)
+    response.headers["X-Total-Count"] = str(len(visits))
+    response.headers["X-Checkout-Reminder-Minutes"] = str(settings.checkout_reminder_interval_minutes)
+    return visits
+
+
 @router.get("/{visit_id}", response_model=VisitRead, dependencies=[AnyAuth])
 async def get_visit(
     visit_id: uuid.UUID,
@@ -195,6 +218,34 @@ async def check_out(
 ):
     """Employee: check-out to mark visit COMPLETED."""
     return await visit_service.check_out(visit_id, data, current_user, session)
+
+
+@router.post("/{visit_id}/presence-confirmations", response_model=PresenceConfirmationResult, status_code=201)
+async def answer_presence_confirmation(
+    visit_id: uuid.UUID,
+    data: PresenceConfirmationCreate,
+    current_user: CurrentUser,
+    session: DbSession,
+):
+    """
+    Employee (3.4): answer "Are you still at the outlet?". YES keeps the visit open (next reminder time returned);
+    NO is recorded and the app then checks out (check-out is allowed anywhere). Idempotent on idempotency_key.
+    """
+    from app.services import checkout_reminder_service
+
+    return await checkout_reminder_service.record_presence_confirmation(visit_id, data, current_user, session)
+
+
+@router.get("/{visit_id}/presence-confirmations", response_model=list[PresenceConfirmationRead], dependencies=[AnyAuth])
+async def list_presence_confirmations(
+    visit_id: uuid.UUID,
+    current_user: CurrentUser,
+    session: DbSession,
+):
+    """Audit trail of the YES/NO answers for one visit (admins: any visit; employees: their own)."""
+    from app.services import checkout_reminder_service
+
+    return await checkout_reminder_service.list_presence_confirmations(visit_id, current_user, session)
 
 
 @router.get("/{visit_id}/geo-logs", response_model=list[GeoVerificationLogRead])

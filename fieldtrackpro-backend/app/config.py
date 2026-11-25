@@ -83,6 +83,36 @@ class Settings(BaseSettings):
     # (employees register the initial pins; almost no outlet has GPS yet). Later proofs never are: a different
     # place is a CHANGE_REQUEST for the admin. Set False to send first proofs to admin review instead.
     outlet_proof_first_location_auto_accept: bool = True
+    # 3.4 reliable uploads: a photo that reaches the server AFTER the live window (outlet_proof_max_age_seconds),
+    # because it waited in the phone's retry queue on a slow or absent network, is still stored (never thrown away)
+    # up to this age, but is NEVER auto-accepted/confirmed: it waits for admin review with upload_delay_s set.
+    # 0 = old behaviour (422 OUTLET_PROOF_STALE_CAPTURE for anything older than the live window).
+    outlet_proof_late_upload_max_age_hours: int = 72
+
+    # 3.4 visit check-out reminders: the phone asks "Are you still at the outlet?" this often while a visit is
+    # checked in; the server returns the next reminder time based on it.
+    checkout_reminder_interval_minutes: int = 20
+    # Check-out is allowed anywhere (no geofence). These only label the recorded GPS: worse than this accuracy is
+    # POOR_ACCURACY; the outlet radius used for OUTSIDE_RADIUS labelling is the existing check-in radius.
+    checkout_poor_accuracy_m: float = 100.0
+
+    # 3.4 monitoring & alerts (app/services/monitoring_service.py). Thresholds are deliberately conservative.
+    monitoring_enabled: bool = True
+    monitoring_interval_minutes: int = 5
+    monitoring_agent_heartbeat_warning_minutes: int = 30
+    monitoring_agent_heartbeat_critical_minutes: int = 120
+    monitoring_disk_warning_percent: float = 80.0
+    monitoring_disk_critical_percent: float = 90.0
+    monitoring_stale_visit_hours: float = 4.0            # checked in longer than this = stale visit
+    monitoring_backup_max_age_hours: float = 30.0        # nightly job: older than this = missed backup
+    monitoring_api_5xx_warning_count: int = 5            # 5xx responses in the last 15 minutes
+    monitoring_api_5xx_critical_count: int = 25
+    monitoring_upload_failure_warning_count: int = 5     # failed photo uploads in the last 60 minutes
+    monitoring_upload_failure_critical_count: int = 20
+    # Written by deploy/ovh-vps/scripts/backup.sh and healthcheck.sh (outside the app). Missing file = unknown.
+    monitoring_state_dir: str = "/var/lib/fieldtrack/monitor"
+    # Directory whose filesystem usage is checked (the media store); "/" is always checked too.
+    monitoring_backup_dir: str = "/var/backups/fieldtrack"
 
     # Release 3.2: Tally is the source of truth for FOS assignment (the FOS of an outlet = the Tally ledger
     # group it sits in, mapped to an employee by an admin). Everything below is OFF / report-only by default so

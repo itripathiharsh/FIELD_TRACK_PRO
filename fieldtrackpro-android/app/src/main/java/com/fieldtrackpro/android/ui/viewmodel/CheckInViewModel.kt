@@ -204,9 +204,18 @@ class CheckInViewModel(
                 isOfflineMode = simulateOffline,
             )
         ) {
-            is Resource.Success -> _state.value = CheckInState.ActionSuccess(res.data, successMessage(res.data))
+            is Resource.Success -> {
+                if (res.data.isInProgress) {
+                    // 3.4: "Are you still at the outlet?" reminders start now (first one in 20 minutes).
+                    com.fieldtrackpro.android.reminders.CheckoutReminders.onCheckedIn(
+                        getApplication(), res.data.id, res.data.customerId, res.data.customerName
+                    )
+                }
+                _state.value = CheckInState.ActionSuccess(res.data, successMessage(res.data))
+            }
             is Resource.Error -> {
                 if (res.isQueued) {
+                    com.fieldtrackpro.android.reminders.CheckoutReminders.onCheckedIn(getApplication(), visitId, null, null)
                     OfflineSyncScheduler.scheduleSync(getApplication())
                     _state.value = CheckInState.Queued(
                         "No connection. Your check-in is saved and will sync when the network returns. It will be marked for admin review because it was sent late."

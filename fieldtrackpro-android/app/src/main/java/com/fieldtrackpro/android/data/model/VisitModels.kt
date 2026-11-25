@@ -36,6 +36,8 @@ data class VisitDto(
     @SerializedName("check_in_confidence") val checkInConfidence: String? = null,
     @SerializedName("check_out_at") val checkOutAt: String? = null,
     @SerializedName("check_out_received_at") val checkOutReceivedAt: String? = null,
+    @SerializedName("check_out_gps_status") val checkOutGpsStatus: String? = null,
+    @SerializedName("check_out_distance_m") val checkOutDistanceM: Double? = null,
     val synced: Boolean = false,
     @SerializedName("created_by") val createdBy: String? = null,
     @SerializedName("created_at") val createdAt: String? = null,
@@ -103,14 +105,43 @@ data class CheckInRequest(
     @SerializedName("idempotency_key") val idempotencyKey: String? = null
 )
 
+/**
+ * Check-out (3.4): allowed anywhere, so the GPS fields are optional. A missing fix is sent as no coordinates and the
+ * server records GPS_UNAVAILABLE; Gson omits null fields, so older servers never see unknown nulls.
+ */
 data class CheckOutRequest(
-    val latitude: Double,
-    val longitude: Double,
-    @SerializedName("accuracy_m") val accuracyM: Double,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @SerializedName("accuracy_m") val accuracyM: Double? = null,
     @SerializedName("is_mock_location") val isMockLocation: Boolean = false,
+    /** Device time of the check-out. */
     @SerializedName("captured_at") val capturedAt: String,
+    /** Device time of the GPS fix, when there is one. */
+    @SerializedName("location_captured_at") val locationCapturedAt: String? = null,
     @SerializedName("idempotency_key") val idempotencyKey: String? = null,
-    @SerializedName("notes") val notes: String? = null
+    @SerializedName("notes") val notes: String? = null,
+    /** MANUAL | REMINDER_NO | OFFLINE_SYNC */
+    @SerializedName("source") val source: String? = null
+)
+
+/** Answer to "Are you still at the outlet?" (POST /visits/{id}/presence-confirmations). */
+data class PresenceConfirmationRequest(
+    val response: String,
+    @SerializedName("responded_at") val respondedAt: String,
+    @SerializedName("prompted_at") val promptedAt: String? = null,
+    val source: String? = null,
+    @SerializedName("reminder_seq") val reminderSeq: Int? = null,
+    @SerializedName("idempotency_key") val idempotencyKey: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @SerializedName("accuracy_m") val accuracyM: Double? = null
+)
+
+data class PresenceConfirmationResult(
+    @SerializedName("visit_status") val visitStatus: String? = null,
+    @SerializedName("reminders_active") val remindersActive: Boolean = true,
+    @SerializedName("next_reminder_at") val nextReminderAt: String? = null,
+    @SerializedName("reminder_interval_minutes") val reminderIntervalMinutes: Int? = null
 )
 
 data class LocationVerifyRequest(

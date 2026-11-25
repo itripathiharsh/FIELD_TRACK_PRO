@@ -82,13 +82,58 @@ class CheckInRequest(BaseModel):
 
 
 class CheckOutRequest(BaseModel):
-    latitude: float = Field(..., ge=-90.0, le=90.0, description="Device latitude")
-    longitude: float = Field(..., ge=-180.0, le=180.0, description="Device longitude")
-    accuracy_m: float = Field(..., ge=0.0, description="GPS horizontal accuracy in meters")
+    """
+    Check-out is allowed ANYWHERE (3.4): the employee is never blocked for being outside the outlet radius or for
+    a poor/missing GPS fix. The fix (when there is one) is recorded and labelled on the visit instead
+    (check_out_gps_status / check_out_distance_m / check_out_accuracy_m).
+    """
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0, description="Device latitude (omit when GPS is unavailable)")
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0, description="Device longitude (omit when GPS is unavailable)")
+    accuracy_m: float | None = Field(default=None, ge=0.0, description="GPS horizontal accuracy in meters")
     is_mock_location: bool = Field(default=False, description="Flag indicating if location source is fake/mock provider")
-    captured_at: datetime = Field(..., description="When the device captured this GPS fix")
-    idempotency_key: str | None = None
+    captured_at: datetime = Field(..., description="Device time of the check-out (older apps: time of the GPS fix)")
+    location_captured_at: datetime | None = Field(default=None, description="Device time of the GPS fix, when different")
+    idempotency_key: str | None = Field(default=None, max_length=255)
     notes: str | None = None
+    # MANUAL | REMINDER_NO | OFFLINE_SYNC (free text is rejected so reports stay clean)
+    source: str | None = Field(default=None, pattern="^(MANUAL|REMINDER_NO|OFFLINE_SYNC)$")
+
+
+class PresenceConfirmationCreate(BaseModel):
+    """The employee's answer to "Are you still at the outlet?"."""
+    response: str = Field(..., pattern="^(YES|NO)$")
+    responded_at: datetime
+    prompted_at: datetime | None = None
+    source: str | None = Field(default=None, pattern="^(NOTIFICATION|APP_OPEN)$")
+    reminder_seq: int | None = Field(default=None, ge=0, le=10_000)
+    idempotency_key: str = Field(..., min_length=8, max_length=100)
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    accuracy_m: float | None = Field(default=None, ge=0.0)
+
+
+class PresenceConfirmationRead(BaseModel):
+    id: uuid.UUID
+    visit_id: uuid.UUID
+    response: str
+    source: str | None = None
+    reminder_seq: int | None = None
+    prompted_at: datetime | None = None
+    responded_at: datetime
+    received_at: datetime | None = None
+    visit_status_at_receipt: str | None = None
+    distance_from_outlet_m: float | None = None
+    accuracy_m: float | None = None
+    model_config = {"from_attributes": True}
+
+
+class PresenceConfirmationResult(BaseModel):
+    """What the phone needs after an answer: is the visit still open, and when to ask again."""
+    confirmation: PresenceConfirmationRead
+    visit_status: str
+    reminders_active: bool
+    next_reminder_at: datetime | None = None
+    reminder_interval_minutes: int
 
 
 class VisitRead(BaseModel):
@@ -105,6 +150,10 @@ class VisitRead(BaseModel):
     check_in_confidence: str | None = None
     check_out_at: datetime | None
     check_out_received_at: datetime | None = None
+    check_out_distance_m: float | None = None
+    check_out_accuracy_m: float | None = None
+    check_out_gps_status: str | None = None
+    check_out_source: str | None = None
     synced: bool
     created_by: uuid.UUID
     created_at: datetime

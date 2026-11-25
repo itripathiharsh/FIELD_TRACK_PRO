@@ -17,6 +17,8 @@ data class OutletProofPayload(
     @SerializedName("outletName") val outletName: String? = null,
     /** Absolute path of the JPEG in app-private storage (never the gallery). */
     @SerializedName("photoPath") val photoPath: String? = null,
+    /** 3.4: the ORIGINAL camera file, kept (app-private) until the compressed photo is stored on the server. */
+    @SerializedName("originalPath") val originalPath: String? = null,
     @SerializedName("latitude") val latitude: Double? = null,
     @SerializedName("longitude") val longitude: Double? = null,
     @SerializedName("accuracyM") val accuracyM: Double? = null,

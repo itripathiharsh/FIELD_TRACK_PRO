@@ -23,6 +23,9 @@ sealed class OutletProofOutcome {
     /** Existing outlet, no connectivity/5xx/408/429: saved on the device, will upload when connectivity returns. */
     data class SavedOffline(val action: PendingAction) : OutletProofOutcome()
 
+    /** 3.4: existing outlet, persisted in the queue and handed to the background upload worker (progress via WorkManager). */
+    data class Enqueued(val action: PendingAction) : OutletProofOutcome()
+
     /** NEW outlet and no connectivity: a new outlet is never queued; keep the capture and let the user retry. */
     data class NeedsInternet(val message: String = OutletProofMessages.NEW_OUTLET_NEEDS_INTERNET) : OutletProofOutcome()
 
@@ -50,10 +53,29 @@ class OutletProofSubmitter(
     private val readFile: (String) -> ByteArray? = { path ->
         try { File(path).takeIf { it.isFile }?.readBytes() } catch (e: Exception) { null }
     },
-    private val deleteFile: (String) -> Unit = { OutletProofStore.delete(it) }
+    private val deleteFile: (String) -> Unit = { OutletProofStore.delete(it) },
+    /**
+     * 3.4: when set, an EXISTING-outlet photo is not uploaded in the foreground: it is persisted in the offline queue
+     * first and this callback schedules the WorkManager upload (survives process death, retries with backoff).
+     */
+    private val scheduleUpload: ((PendingAction) -> Unit)? = null
 ) {
 
     suspend fun submit(userId: String?, payload: OutletProofPayload): OutletProofOutcome {
+        if (scheduleUpload != null && !payload.customerId.isNullOrBlank()) {
+            val path = payload.photoPath
+            val ok = !path.isNullOrBlank() && (readFile(path)?.isNotEmpty() == true)
+            if (!ok) return OutletProofOutcome.Rejected(OutletProofMessages.PHOTO_MISSING, null, "PHOTO_MISSING", retakeRequired = true)
+            val action = enqueue(userId, payload)
+                ?: return OutletProofOutcome.Rejected(OutletProofMessages.COULD_NOT_SAVE_OFFLINE, null, "QUEUE_UNAVAILABLE", false)
+            return try {
+                scheduleUpload.invoke(action)
+                OutletProofOutcome.Enqueued(action)
+            } catch (e: Exception) {
+                // The queue still holds it; the periodic offline sync uploads it.
+                OutletProofOutcome.SavedOffline(action)
+            }
+        }
         val path = payload.photoPath
         val bytes = if (path.isNullOrBlank()) null else readFile(path)
         if (bytes == null || bytes.isEmpty()) {
@@ -108,6 +130,7 @@ class OutletProofSubmitter(
             .forEach { old ->
                 manager.removeAction(old.id)
                 old.outletProofPayload?.photoPath?.takeIf { it != payload.photoPath }?.let(deleteFile)
+                old.outletProofPayload?.originalPath?.takeIf { it != payload.originalPath }?.let(deleteFile)
             }
         val action = PendingAction(
             userId = userId,
@@ -133,9 +156,8 @@ object OutletProofMessages {
     const val COULD_NOT_SAVE_OFFLINE = "Could not save the photo on this device. Please try again."
     const val STALE_CAPTURE = "Photo was taken too long ago to verify. Please retake it at the outlet."
     const val QUEUED_OFFLINE =
-        "No internet. Saved on this device and it will be submitted when connectivity returns. " +
-            "Note: the server only accepts a photo taken within the last 3 minutes, so if you stay offline longer " +
-            "you will be asked to retake it at the outlet."
+        "Saved on this phone. It uploads automatically when the network is back (it keeps retrying). " +
+            "If it arrives more than a few minutes after you took it, an admin reviews it."
 
     private val RETAKE_CODES = setOf(
         "OUTLET_PROOF_MOCK_LOCATION", "OUTLET_PROOF_ACCURACY_TOO_LOW", "OUTLET_PROOF_STALE_CAPTURE",
@@ -179,6 +201,8 @@ object OutletProofMessages {
         val distance = proof.distanceFromVerifiedM
             ?.let { " (%.0f m from the verified location)".format(Locale.US, it) }.orEmpty()
         return when {
+            proof.uploadDelayS != null && proof.status == "PENDING" ->
+                "Photo uploaded (it was saved on the phone and sent later). An admin will review it."
             proof.autoAccepted || (proof.kind == "INITIAL" && proof.status == "APPROVED" && proof.isPrimary) ->
                 "Outlet location registered. It is saved as this outlet's GPS location. You can now check in when you are at the outlet."
             proof.status == "CONFIRMED" || proof.kind == "CONFIRMATION" ->

@@ -35,6 +35,9 @@ class OutletProofRead(BaseModel):
     submitted_by: uuid.UUID
     submitted_by_name: str | None = None
     distance_from_verified_m: float | None = None
+    # 3.4: seconds between capture and receipt when the photo arrived via the retry queue after the live window
+    # (never auto-accepted). Null = arrived live.
+    upload_delay_s: int | None = None
     auto_accepted: bool = False
     reviewed_by: uuid.UUID | None = None
     reviewed_at: datetime | None = None
