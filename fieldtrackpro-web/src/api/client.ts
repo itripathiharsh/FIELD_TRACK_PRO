@@ -98,6 +98,8 @@ import {
   VisitStatus,
   VisitType,
   RequirementConfirmOrderRequest,
+  MonitoringStatus,
+  SystemAlert,
 } from '../types';
 
 /**
@@ -2671,6 +2673,19 @@ export class ApiClient {
     return this.request<{ status: string }>(`/api/v1/notifications/${id}/read`, {
       method: 'PATCH',
     });
+  }
+
+  // 3.4 monitoring & alerts (admins only)
+  async getMonitoringStatus(refresh = false): Promise<MonitoringStatus> {
+    return this.request<MonitoringStatus>(`/api/v1/monitoring/status${refresh ? '?refresh=true' : ''}`);
+  }
+
+  async getSystemAlerts(status: 'active' | 'resolved' | 'all' = 'active', limit = 100): Promise<SystemAlert[]> {
+    return this.request<SystemAlert[]>(`/api/v1/monitoring/alerts?status=${status}&limit=${limit}`);
+  }
+
+  async acknowledgeSystemAlert(id: string): Promise<SystemAlert> {
+    return this.request<SystemAlert>(`/api/v1/monitoring/alerts/${encodeURIComponent(id)}/acknowledge`, { method: 'POST' });
   }
 
   async markAllNotificationsRead(): Promise<{ status: string; marked_read: number }> {

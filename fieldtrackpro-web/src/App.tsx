@@ -1,7 +1,7 @@
 import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
-import { AccountantScope, AdminRoute, AuthLoadingFallback, FinanceRoute, ProtectedRoute } from './components/auth/RouteGuards';
+import { AccountantScope, AdminRoute, AuthLoadingFallback, FinanceRoute, ProtectedRoute, StrictAdminRoute } from './components/auth/RouteGuards';
 import { ReconnectingScreen } from './components/auth/ReconnectingScreen';
 import { useAuth } from './context/AuthContext';
 import { Layout } from './components/layout/Layout';
@@ -12,6 +12,7 @@ import { ChunkErrorBoundary } from './components/ui/ChunkErrorBoundary';
 // Every page except Login is code-split; the app shell (Layout) stays in the main bundle.
 // The public landing page is its own chunk so signed-in users never download it.
 const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
+const SystemHealthPage = lazy(() => import('./pages/SystemHealthPage').then((m) => ({ default: m.SystemHealthPage })));
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const EmployeesPage = lazy(() => import('./pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
 const TerritoriesPage = lazy(() => import('./pages/TerritoriesPage').then((m) => ({ default: m.TerritoriesPage })));
@@ -94,6 +95,7 @@ function ProtectedApp() {
           <Route path="/payments" element={<AdminRoute><PaymentReviewPage /></AdminRoute>} />
           <Route path="/requirements" element={<AdminRoute><RequirementsPage /></AdminRoute>} />
           <Route path="/settings" element={<AdminRoute><SettingsPage /></AdminRoute>} />
+          <Route path="/system-health" element={<StrictAdminRoute><SystemHealthPage /></StrictAdminRoute>} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

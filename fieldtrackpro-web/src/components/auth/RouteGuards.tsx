@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { ACCOUNTANT_BLOCKED_PATHS, canViewAdmin, canViewFinance, isAccountant } from '../../utils/roles';
+import { ACCOUNTANT_BLOCKED_PATHS, canViewAdmin, canViewFinance, isAccountant, isAdmin } from '../../utils/roles';
 import { ReconnectingScreen } from './ReconnectingScreen';
 import { ChangePasswordRequiredPage } from '../../pages/ChangePasswordRequiredPage';
 
@@ -54,6 +54,14 @@ export const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }
   }
   if (user?.must_change_password === true) return <ChangePasswordRequiredPage />;
   if (!canViewAdmin(user)) return <NotAuthorizedPage />;
+  return <>{children}</>;
+};
+
+/** ADMIN / SUPER_ADMIN only (e.g. System Health: the monitoring API does not admit the accountant). */
+export const StrictAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, isLoading } = useAuth();
+  if (isLoading) return <AuthLoadingFallback />;
+  if (!isAdmin(user)) return <NotAuthorizedPage />;
   return <>{children}</>;
 };
 

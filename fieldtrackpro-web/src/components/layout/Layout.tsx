@@ -4,7 +4,8 @@ import { Header } from './Header';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { accountantCanWriteOn, isAccountant } from '../../utils/roles';
+import { accountantCanWriteOn, isAccountant, isAdmin } from '../../utils/roles';
+import { SystemAlertBanner } from './SystemAlertBanner';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -50,6 +51,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
               made by an administrator.
             </div>
           )}
+          {isAdmin(user) && pathname !== '/system-health' && <SystemAlertBanner />}
           <ErrorBoundary inline>
             {children}
           </ErrorBoundary>

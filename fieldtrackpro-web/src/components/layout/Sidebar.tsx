@@ -19,9 +19,10 @@ import {
   Camera,
   Link2,
   UserCheck,
+  Activity,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { canViewAdmin, isAccountant, resolveRole } from '../../utils/roles';
+import { canViewAdmin, isAccountant, isAdmin, resolveRole } from '../../utils/roles';
 
 interface SidebarProps {
   isOpen?: boolean;
@@ -52,12 +53,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
     { name: 'Requirement Forms',    path: '/forms',     icon: FileText,        roles: ['ADMIN'] },
     { name: 'Payment Collections',  path: '/payments',  icon: Wallet,          roles: ['ADMIN'] },
     { name: 'Reports & Collections',path: '/reports',   icon: BarChart3,       roles: ['ADMIN'] },
+    { name: 'System Health',        path: '/system-health', icon: Activity,    roles: ['ADMIN'], strictAdmin: true },
   ];
 
   const visibleNavItems = navItems.filter((item) => {
     // Least privilege: no/unknown role sees nothing beyond the EMPLOYEE set. A Super Admin sees
     // everything an Admin sees (nav items are declared per ADMIN/EMPLOYEE tier).
     const tier = userIsAdmin ? 'ADMIN' : resolveRole(user?.role);
+    if ((item as { strictAdmin?: boolean }).strictAdmin && !isAdmin(user)) return false;
     return item.roles.includes(tier);
   });
 

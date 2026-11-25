@@ -84,7 +84,8 @@ export const NotificationBell: React.FC = () => {
   // Admin-facing ad-hoc alerts carry a visit_id (no payment_id) and open the review page.
   const isAdhocAlert = (n: NotificationItem) =>
     !n.payment_id && !!n.visit_id && /ad-?hoc/i.test(n.title ?? '');
-  const isActionable = (n: NotificationItem) => !!n.payment_id || isAdhocAlert(n);
+  const isSystemAlert = (n: NotificationItem) => n.type === 'SYSTEM_ALERT';
+  const isActionable = (n: NotificationItem) => !!n.payment_id || isAdhocAlert(n) || isSystemAlert(n);
 
   const handleOpenNotification = (n: NotificationItem) => {
     if (!isActionable(n)) return;
@@ -94,7 +95,7 @@ export const NotificationBell: React.FC = () => {
       setUnreadCount((prev) => Math.max(0, prev - 1));
     }
     setIsOpen(false);
-    navigate(n.payment_id ? '/payments' : '/visits/adhoc-review');
+    navigate(isSystemAlert(n) ? '/system-health' : n.payment_id ? '/payments' : '/visits/adhoc-review');
   };
 
   const handleMarkAllAsRead = async () => {
@@ -107,8 +108,12 @@ export const NotificationBell: React.FC = () => {
     }
   };
 
-  const getNotificationIcon = (type: NotificationType) => {
+  const getNotificationIcon = (type: NotificationType, title?: string | null) => {
     switch (type) {
+      case 'SYSTEM_ALERT':
+        return (title ?? '').startsWith('[CRITICAL]')
+          ? <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" data-testid="alert-icon-critical" />
+          : <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" data-testid="alert-icon-warning" />;
       case 'PLANNED_VISIT_MISSED':
         return <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />;
       case 'PLANNED_VISIT_CANCELLED':
@@ -197,7 +202,7 @@ export const NotificationBell: React.FC = () => {
                       : 'hover:bg-surface-container'
                   }`}
                 >
-                  {getNotificationIcon(n.type)}
+                  {getNotificationIcon(n.type, n.title)}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-1">
                       <p className="text-xs font-bold text-on-surface truncate">

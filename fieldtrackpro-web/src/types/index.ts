@@ -1957,7 +1957,8 @@ export type NotificationType =
   | 'GEO_ALERT'
   | 'PLANNED_VISIT_MISSED'
   | 'EMPLOYEE_SCHEDULE_CHANGED'
-  | 'PLANNED_VISIT_CANCELLED';
+  | 'PLANNED_VISIT_CANCELLED'
+  | 'SYSTEM_ALERT';
 
 export interface NotificationItem {
   id: string;
@@ -2263,4 +2264,48 @@ export interface FosReconciliation {
   counts: Record<string, number>;
   unmatched_salesperson_groups: string[];
   proposed_mappings: { group: string; employee_id: string | null; employee: string | null; existing_assignments: number; note?: string }[];
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// 3.4 monitoring & alerts (GET /api/v1/monitoring/*, ADMIN / SUPER_ADMIN only)
+// ---------------------------------------------------------------------------------------------------------------
+export type AlertSeverity = 'CRITICAL' | 'WARNING';
+export type CheckStatus = 'OK' | 'WARNING' | 'CRITICAL' | 'UNKNOWN';
+
+export interface SystemAlert {
+  id: string;
+  alert_key: string;
+  category: string;
+  severity: AlertSeverity;
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+  title: string;
+  message: string;
+  action?: string | null;
+  details?: Record<string, unknown> | null;
+  occurrences: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  resolved_at?: string | null;
+  acknowledged_at?: string | null;
+  acknowledged_by?: string | null;
+}
+
+export interface MonitoringCheck {
+  key: string;
+  category: string;
+  status: CheckStatus;
+  title: string;
+  message: string;
+  action?: string | null;
+  details?: Record<string, unknown>;
+}
+
+export interface MonitoringStatus {
+  checked_at: string | null;
+  overall: 'OK' | 'WARNING' | 'CRITICAL';
+  open_critical: number;
+  open_warning: number;
+  checks: MonitoringCheck[];
+  push_notifications: string;
 }

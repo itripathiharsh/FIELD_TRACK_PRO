@@ -8,6 +8,7 @@ const items = [
   { id: 'n1', user_id: 'u', payment_id: 'p1', visit_id: null, type: 'REMINDER', title: 'Tally post failed', message: 'x', is_read: false, sent_at: '2026-10-10T10:00:00Z' },
   { id: 'n2', user_id: 'u', payment_id: null, visit_id: 'v1', type: 'REMINDER', title: 'Ad-hoc visit outside assignment', message: 'y', is_read: false, sent_at: '2026-10-10T10:00:00Z' },
   { id: 'n3', user_id: 'u', payment_id: null, visit_id: 'v2', type: 'REMINDER', title: 'Visit reminder', message: 'z', is_read: false, sent_at: '2026-10-10T10:00:00Z' },
+  { id: 'n4', user_id: 'u', payment_id: null, visit_id: null, type: 'SYSTEM_ALERT', title: '[CRITICAL] Tally agent not reporting', message: 'w', is_read: false, sent_at: '2026-11-25T10:00:00Z' },
 ];
 
 vi.mock('../../api/client', () => ({
@@ -64,5 +65,12 @@ describe('NotificationBell navigation', () => {
     await openBell();
     fireEvent.click(screen.getByText('Visit reminder'));
     expect(screen.getByTestId('loc').textContent).toBe('/');
+  });
+  it('system alerts open /system-health with a critical icon', async () => {
+    setup();
+    await openBell();
+    expect(screen.getByTestId('alert-icon-critical')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('[CRITICAL] Tally agent not reporting'));
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/system-health'));
   });
 });
