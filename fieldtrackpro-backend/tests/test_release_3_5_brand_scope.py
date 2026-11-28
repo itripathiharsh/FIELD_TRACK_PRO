@@ -33,6 +33,7 @@ from app.services.tally_sync_service import _get_system_user_id
 from tests.conftest import requires_db
 
 D = Decimal
+M = "2024-01"
 
 
 def test_scoped_filter_pure():
@@ -69,7 +70,8 @@ async def world():
             s.add(c)
             await s.flush()
             outlets[key] = c.id
-        today = date.today()
+        # A month of its own (other tests' outlet snapshots in the shared DB would switch the source).
+        today = date(2024, 1, 15)
         inv = [("active", "USHA", "1000.00"), ("old", old_brand, "5000.00"), ("mixed", None, "300.00"),
                ("mixed", old_brand, "700.00")]
         for i, (k, b, amt) in enumerate(inv):
@@ -94,31 +96,31 @@ async def world():
 async def test_bi_dashboard_outstanding_share_one_scope(world):
     z, old = world["zone"], world["old"]
     async with AsyncSessionLocal() as s:
-        act = await RS.get_business_bi_dashboard(s, zone_id=z)
+        act = await RS.get_business_bi_dashboard(s, zone_id=z, month=M)
         assert {r.brand for r in act.brand_summaries} == {"USHA", "Unattributed"}
         assert act.total_sales == D("1300.00") and act.total_collection == D("400.00")
         for view in (act.zone_summaries, act.area_summaries, act.fos_summaries, act.raw_outlet_rows):
             assert old not in {r.brand for r in view}
         assert old in act.hidden_brands and act.brand_scope == "active"
 
-        full = await RS.get_business_bi_dashboard(s, zone_id=z, include_inactive_brands=True)
+        full = await RS.get_business_bi_dashboard(s, zone_id=z, month=M, include_inactive_brands=True)
         assert {r.brand for r in full.brand_summaries} == {"USHA", "Unattributed", old}
         assert full.total_sales == D("7000.00") and full.total_collection == D("2400.00")
 
-        dash = await dashboard_service.get_dashboard_summary(world["admin"], s, zone_id=z)
+        dash = await dashboard_service.get_dashboard_summary(world["admin"], s, zone_id=z, month=M)
         assert [r.brand for r in dash.brand_breakdown] == [r.brand for r in act.brand_summaries]
         assert dash.kpis.total_sales == act.total_sales and dash.kpis.total_market_outstanding == act.total_market_outstanding
         assert dash.applied_brands == [] and old in dash.hidden_brands
 
-        rows = await RS.get_outstanding_ageing_report(s, zone_id=z)
+        rows = await RS.get_outstanding_ageing_report(s, zone_id=z, month=M)
         assert old not in {r.brand for r in rows}
-        summ = await RS.get_outstanding_summary(s, zone_id=z)
+        summ = await RS.get_outstanding_summary(s, zone_id=z, month=M)
         assert summ.market_outstanding == act.total_market_outstanding
 
         # Selecting only a discontinued brand in the active scope shows nothing (never a silent "all").
-        none = await RS.get_business_bi_dashboard(s, zone_id=z, brand=old)
+        none = await RS.get_business_bi_dashboard(s, zone_id=z, month=M, brand=old)
         assert none.brand_summaries == [] and none.total_sales == D("0.00")
-        hist = await RS.get_business_bi_dashboard(s, zone_id=z, brand=old, include_inactive_brands=True)
+        hist = await RS.get_business_bi_dashboard(s, zone_id=z, month=M, brand=old, include_inactive_brands=True)
         assert [r.brand for r in hist.brand_summaries] == [old]
 
 
@@ -148,7 +150,7 @@ async def test_api_filter_options_exports_and_periods_follow_the_scope(world):
 
         for scope, expect_old in (("false", False), ("true", True)):
             r = await c.get("/api/v1/reports/business-summary/export",
-                            params={"zone_id": str(world["zone"]), "format": "xlsx", "include_inactive_brands": scope},
+                            params={"zone_id": str(world["zone"]), "month": M, "format": "xlsx", "include_inactive_brands": scope},
                             headers=h)
             assert r.status_code == 200, r.text
             wb = load_workbook(io.BytesIO(r.content))

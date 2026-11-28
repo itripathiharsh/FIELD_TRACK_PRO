@@ -96,7 +96,12 @@ async def test_dashboard_collection_aggregation_prevents_double_count():
 
     from unittest.mock import patch
     # build_business_bi returns (dashboard, outlets of the selected ageing bucket or None).
+    # 3.5: the brand scope is loaded from the brand master; "all brands" keeps this test on its original query
+    # sequence (the active-brand scope is covered by tests/test_release_3_5_brand_scope.py).
+    from app.services.brand_scope import BrandScope
+    all_brands = BrandScope(include_inactive=True, active=(), inactive=(), active_keys=frozenset())
     with patch("app.services.report_service.ReportService.build_business_bi", return_value=(mock_bi, None)), \
+         patch("app.services.brand_scope.load_scope", AsyncMock(return_value=all_brands)), \
          patch("app.services.field_exception_service.list_field_exceptions", return_value=([], 0)):
         
         res: DashboardSummaryResponse = await get_dashboard_summary(

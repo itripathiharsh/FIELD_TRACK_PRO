@@ -23,6 +23,8 @@ router = APIRouter(prefix="/targets", tags=["targets"])
 DbSession = Annotated[AsyncSession, Depends(get_async_session)]
 AnyRole = Depends(require_role(Role.ADMIN, Role.EMPLOYEE, Role.ACCOUNTANT))
 AdminOnly = Depends(require_role(Role.ADMIN))
+# Writes: ADMIN, or an EMPLOYEE the service authorises as Team Leader. The read-only ACCOUNTANT never writes.
+Writers = Depends(require_role(Role.ADMIN, Role.EMPLOYEE))
 
 
 class TargetIn(BaseModel):
@@ -71,7 +73,7 @@ async def _save(session, user, body: TargetIn, target_id=None):
         old_outstanding_collection_target=body.old_outstanding_collection_target, notes=body.notes, target_id=target_id)
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[AnyRole])
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Writers])
 async def create_or_update_target(body: TargetIn, user: CurrentUser, session: DbSession):
     """Creates the outlet's target for the month, or updates it when one exists (one target per outlet-month)."""
     t = await _save(session, user, body)
@@ -79,7 +81,7 @@ async def create_or_update_target(body: TargetIn, user: CurrentUser, session: Db
     return {"id": str(t.id)}
 
 
-@router.post("/bulk", dependencies=[AnyRole])
+@router.post("/bulk", dependencies=[Writers])
 async def save_targets_bulk(body: TargetBulkIn, user: CurrentUser, session: DbSession):
     """Saves a planning grid in one transaction: all rows or none."""
     ids = [str((await _save(session, user, row)).id) for row in body.targets]
@@ -87,14 +89,14 @@ async def save_targets_bulk(body: TargetBulkIn, user: CurrentUser, session: DbSe
     return {"saved": len(ids), "ids": ids}
 
 
-@router.put("/{target_id}", dependencies=[AnyRole])
+@router.put("/{target_id}", dependencies=[Writers])
 async def update_target(target_id: uuid.UUID, body: TargetIn, user: CurrentUser, session: DbSession):
     t = await _save(session, user, body, target_id)
     await session.commit()
     return {"id": str(t.id)}
 
 
-@router.delete("/{target_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[AnyRole])
+@router.delete("/{target_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Writers])
 async def delete_target(target_id: uuid.UUID, user: CurrentUser, session: DbSession):
     await svc.delete_target(session, user, target_id)
     await session.commit()
