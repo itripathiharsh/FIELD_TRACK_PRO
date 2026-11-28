@@ -761,6 +761,8 @@ export interface BrandSummary extends PositionFields {
   payment_count: number;
   latest_invoice_date: string | null;
   latest_payment_date: string | null;
+  /** 3.5: false = discontinued brand (kept on the account so it equals the Tally ledger). */
+  brand_active?: boolean;
 }
 
 /** Response of `GET /api/v1/customers/{id}/account` - the Outlet Account panel. */
@@ -1335,6 +1337,9 @@ export interface BusinessSummaryRow {
 }
 
 export interface BusinessBIDashboard {
+  /** 3.5 brand scope: 'active' (default) or 'all'; hidden_brands = discontinued brands left out. */
+  brand_scope?: 'active' | 'all' | string;
+  hidden_brands?: string[];
   snapshot_date?: string | null;
   month_period?: string | null;
   /** SNAPSHOT (outlet financial snapshots) or LIVE_INVOICES (fallback when the period has no snapshot). */
@@ -1535,6 +1540,10 @@ export interface VisitDetailedReportRow {
 }
 
 export interface MonthlyReportingPeriod {
+  /** 3.5: live sales / collection in the brand scope; total_* stay the stored month-close (all brands) figures. */
+  brand_scope?: 'active' | 'all' | string;
+  scope_sales?: string | null;
+  scope_collection?: string | null;
   id: string;
   period_year: number;
   period_month: number;
@@ -1660,6 +1669,8 @@ export interface DashboardSummaryResponse {
   applied_brands?: string[];
   applied_periods?: string[];
   applied_employee_ids?: string[];
+  brand_scope?: 'active' | 'all' | string;
+  hidden_brands?: string[];
   /** Selected ageing bucket ('<15' ... '>90') or null. */
   ageing_bucket?: string | null;
   ageing_basis?: string | null;
@@ -2308,4 +2319,33 @@ export interface MonitoringStatus {
   open_warning: number;
   checks: MonitoringCheck[];
   push_notifications: string;
+}
+
+// ---- Release 3.5: brand attribution ----
+export interface BrandAttributionRule {
+  id: string;
+  match_type: 'VOUCHER_TYPE' | 'LEDGER_GROUP';
+  pattern: string;
+  brand: string;
+  is_active: boolean;
+  note?: string | null;
+  updated_at?: string | null;
+}
+
+export interface BrandReattributionResult {
+  run_id: string | null;
+  applied: boolean;
+  invoices: number;
+  receipts: number;
+  by_change: Array<{ kind: string; from: string; to: string; rule: string; rows: number; amount: string }>;
+  sample: Array<{ kind: string; id: string; number?: string | null; voucher_type?: string | null;
+    ledger_group?: string | null; from: string; to: string; rule: string; amount: string }>;
+}
+
+export interface BrandReattributionRun {
+  run_id: string;
+  created_at: string | null;
+  changes: number;
+  reverted: number;
+  actor_id?: string | null;
 }

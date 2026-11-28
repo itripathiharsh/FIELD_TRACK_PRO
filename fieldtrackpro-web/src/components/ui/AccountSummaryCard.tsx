@@ -216,6 +216,15 @@ export const AccountSummaryCard: React.FC<AccountSummaryCardProps> = ({ account,
                   return (
                     <tr key={b.brand} className="hover:bg-surface-container-low/40 transition-colors">
                       <td className="py-2.5 px-3 font-semibold text-on-surface">{b.brand}
+                        {b.brand_active === false && (
+                          <span
+                            data-testid={`brand-discontinued-${b.brand}`}
+                            className="ml-1.5 rounded bg-surface-container px-1.5 py-0.5 text-[10px] font-semibold uppercase text-on-surface-variant"
+                            title="Discontinued brand: kept here so the account still matches the Tally ledger; hidden from the active-brand reports."
+                          >
+                            Discontinued
+                          </span>
+                        )}
                         <ReconcileWarning reconciles={b.reconciles} className="block mt-1 w-fit" />
                       </td>
                       {showPosition && <td data-testid={`brand-opening-${b.brand}`} className="py-2.5 px-3 text-right text-on-surface-variant whitespace-nowrap">{formatCurrency(b.opening_balance ?? 0)}</td>}

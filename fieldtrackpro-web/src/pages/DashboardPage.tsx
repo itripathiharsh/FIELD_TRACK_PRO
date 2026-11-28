@@ -57,6 +57,7 @@ import { generatePDFContent } from '../utils/pdf-report';
 import { formatMoney as formatCurrency } from '../utils/money';
 import { formatIstDate, formatIstDateTime } from '../utils/ist';
 import { MultiSelectFilter } from '../components/filters/MultiSelectFilter';
+import { BrandScopeToggle } from '../components/filters/BrandScopeToggle';
 import { joinMulti, splitMulti } from '../utils/multiValue';
 import {
   AGEING_BUCKETS,
@@ -69,6 +70,9 @@ import {
   fosOptions,
   periodOptions,
   writeBiFiltersToSearch,
+  brandScopeNote,
+  includeInactiveFromSearch,
+  writeBrandScopeToSearch,
 } from '../utils/biFilters';
 
 export const DashboardPage: React.FC = () => {
@@ -86,6 +90,8 @@ export const DashboardPage: React.FC = () => {
   const [selectedAreaId, setSelectedAreaId] = useState<string>(initialBi.areaId);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(initialBi.employeeId);
   const [selectedAgeingBucket, setSelectedAgeingBucket] = useState<string>(initialBi.ageingBucket);
+  // 3.5: active brands only by default; ?brands=all = include discontinued brands (history).
+  const [includeInactiveBrands, setIncludeInactiveBrands] = useState<boolean>(() => includeInactiveFromSearch(searchParams));
   const [brandFilterOptions, setBrandFilterOptions] = useState<BrandFilterOption[] | null>(null);
   const [biUnavailable, setBiUnavailable] = useState(false);
 
@@ -147,13 +153,13 @@ export const DashboardPage: React.FC = () => {
   // Keep the URL in step with the filters (admin dashboard only; ?tab= and other params are kept).
   useEffect(() => {
     if (!isAdmin) return;
-    const next = writeBiFiltersToSearch(searchParams, {
+    const next = writeBrandScopeToSearch(writeBiFiltersToSearch(searchParams, {
       month: selectedMonth, brand: selectedBrand, zoneId: selectedZoneId, areaId: selectedAreaId,
       employeeId: selectedEmployeeId, ageingBucket: selectedAgeingBucket,
-    });
+    }), includeInactiveBrands);
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, selectedMonth, selectedBrand, selectedZoneId, selectedAreaId, selectedEmployeeId, selectedAgeingBucket]);
+  }, [isAdmin, selectedMonth, selectedBrand, selectedZoneId, selectedAreaId, selectedEmployeeId, selectedAgeingBucket, includeInactiveBrands]);
 
   const periodFilterOptions = useMemo(
     () => periodOptions(monthlyPeriods, historyPeriods),
@@ -177,6 +183,7 @@ export const DashboardPage: React.FC = () => {
     setSelectedAreaId('ALL');
     setSelectedEmployeeId('ALL');
     setSelectedAgeingBucket('ALL');
+    setIncludeInactiveBrands(false);
   };
 
   const availablePeriodsWithData = useMemo(() => {
@@ -244,7 +251,7 @@ export const DashboardPage: React.FC = () => {
       apiClient.getEmployees({ limit: 1500 }).catch(() => [] as Employee[]),
       apiClient.getMonthlyPeriods().catch(() => [] as MonthlyReportingPeriod[]),
       apiClient.getBrands(true).catch(() => [] as Brand[]),
-      apiClient.getBrandFilterOptions().catch(() => null),
+      apiClient.getBrandFilterOptions(includeInactiveBrands).catch(() => null),
     ]).then(([tList, aList, eList, pList, bList, bOpts]) => {
       setTerritories(tList || []);
       setAreas(aList || []);
@@ -253,7 +260,7 @@ export const DashboardPage: React.FC = () => {
       setMasterBrands(bList || []);
       setBrandFilterOptions(isBrandOptionList(bOpts) ? bOpts : null);
     });
-  }, [isAdmin]);
+  }, [isAdmin, includeInactiveBrands]);
 
   const availableAreas = useMemo(() => {
     if (selectedZoneId === 'ALL') return areas;
@@ -291,6 +298,7 @@ export const DashboardPage: React.FC = () => {
           employee_id: employeeParam,
           ageing_bucket: ageingParam,
           month: monthParam,
+          include_inactive_brands: includeInactiveBrands,
         })
         .catch((err: unknown) => {
           // Surface the failure instead of silently hiding every KPI section.
@@ -374,6 +382,7 @@ export const DashboardPage: React.FC = () => {
     selectedMonth,
     selectedWorkDate,
     todayStr,
+    includeInactiveBrands,
   ]);
 
   useEffect(() => {
@@ -781,6 +790,14 @@ export const DashboardPage: React.FC = () => {
                     </span>
                   )}
                 </span>
+                <BrandScopeToggle
+                  includeInactive={includeInactiveBrands}
+                  onChange={(v) => {
+                    setIncludeInactiveBrands(v);
+                    if (!v) setSelectedBrand('ALL'); // a discontinued brand cannot stay selected in the active view
+                  }}
+                  hiddenBrands={dashboardBI?.hidden_brands}
+                />
                 <button
                   type="button"
                   onClick={resetBiFilters}
@@ -790,6 +807,9 @@ export const DashboardPage: React.FC = () => {
                 </button>
               </div>
             </div>
+            <p data-testid="brand-scope-note" className="text-[11px] text-on-surface-variant">
+              {brandScopeNote(includeInactiveBrands, dashboardBI?.hidden_brands)}
+            </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
               {/* Period (multi-select) */}

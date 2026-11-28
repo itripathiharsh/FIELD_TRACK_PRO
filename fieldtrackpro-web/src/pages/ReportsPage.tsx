@@ -62,6 +62,7 @@ import {
 } from '../types';
 import { formatMoney as formatCurrency } from '../utils/money';
 import { MultiSelectFilter } from '../components/filters/MultiSelectFilter';
+import { BrandScopeToggle } from '../components/filters/BrandScopeToggle';
 import { joinMulti, splitMulti } from '../utils/multiValue';
 import {
   AGEING_BUCKETS,
@@ -74,6 +75,9 @@ import {
   fosOptions,
   periodOptions,
   writeBiFiltersToSearch,
+  brandScopeNote,
+  includeInactiveFromSearch,
+  writeBrandScopeToSearch,
 } from '../utils/biFilters';
 
 interface DateRange {
@@ -139,6 +143,9 @@ export const ReportsPage: React.FC = () => {
   const [selectedAreaId, setSelectedAreaId] = useState<string>(initialBi.areaId);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(initialBi.employeeId);
   const [selectedAgeingBucket, setSelectedAgeingBucket] = useState<string>(initialBi.ageingBucket);
+  // 3.5: active brands only by default; ?brands=all = include discontinued brands (history).
+  const [includeInactiveBrands, setIncludeInactiveBrands] = useState<boolean>(() => includeInactiveFromSearch(searchParams));
+  const [discontinuedBrands, setDiscontinuedBrands] = useState<string[]>([]);
   const [brandFilterOptions, setBrandFilterOptions] = useState<BrandFilterOption[] | null>(null);
   const [mastersError, setMastersError] = useState<string | null>(null);
   const [outstandingSummary, setOutstandingSummary] = useState<OutstandingSummary | null>(null);
@@ -207,20 +214,22 @@ export const ReportsPage: React.FC = () => {
         failed.push(name);
         return fallback;
       });
-    const [tList, aList, pList, bList, bOpts] = await Promise.all([
+    const [tList, aList, pList, bList, bOpts, allBrands] = await Promise.all([
       guard('zones', apiClient.getTerritories(), [] as Territory[]),
       guard('areas', apiClient.getAreas(), [] as Area[]),
-      guard('months', apiClient.getMonthlyPeriods(), [] as MonthlyReportingPeriod[]),
+      guard('months', apiClient.getMonthlyPeriods(false, includeInactiveBrands), [] as MonthlyReportingPeriod[]),
       guard('brands', apiClient.getBrands(true), [] as Brand[]),
-      apiClient.getBrandFilterOptions().catch(() => null),
+      apiClient.getBrandFilterOptions(includeInactiveBrands).catch(() => null),
+      apiClient.getBrands(false).catch(() => [] as Brand[]),
     ]);
+    setDiscontinuedBrands((allBrands || []).filter((b) => b.is_active === false).map((b) => b.name));
     setTerritories(tList || []);
     setAreas(aList || []);
     setMonthlyPeriods(pList || []);
     setMasterBrands(bList || []);
     setBrandFilterOptions(isBrandOptionList(bOpts) ? bOpts : null);
     setMastersError(failed.length ? `Filter lists could not be loaded (${failed.join(', ')}).` : null);
-  }, []);
+  }, [includeInactiveBrands]);
 
   useEffect(() => {
     if (!user) return;
@@ -235,15 +244,15 @@ export const ReportsPage: React.FC = () => {
   useEffect(() => {
     setSearchParams(
       (prev) => {
-        const next = writeBiFiltersToSearch(prev, {
+        const next = writeBrandScopeToSearch(writeBiFiltersToSearch(prev, {
           month: selectedMonth, brand: selectedBrand, zoneId: selectedZoneId, areaId: selectedAreaId,
           employeeId: selectedEmployeeId, ageingBucket: selectedAgeingBucket,
-        });
+        }), includeInactiveBrands);
         return next.toString() === prev.toString() ? prev : next;
       },
       { replace: true },
     );
-  }, [setSearchParams, selectedMonth, selectedBrand, selectedZoneId, selectedAreaId, selectedEmployeeId, selectedAgeingBucket]);
+  }, [setSearchParams, selectedMonth, selectedBrand, selectedZoneId, selectedAreaId, selectedEmployeeId, selectedAgeingBucket, includeInactiveBrands]);
 
   const periodFilterOptions = useMemo(() => periodOptions(monthlyPeriods, historyPeriods), [monthlyPeriods, historyPeriods]);
   const brandFilterOpts = useMemo(
@@ -305,10 +314,11 @@ export const ReportsPage: React.FC = () => {
       collectionStatus,
       visitStatus,
       locationStatus,
+      includeInactiveBrands,
     }),
     [
       selectedMonth, selectedBrand, selectedZoneId, selectedAreaId, selectedEmployeeId, selectedAgeingBucket,
-      debouncedSearch, appliedDateRange, collectionStatus, visitStatus, locationStatus,
+      debouncedSearch, appliedDateRange, collectionStatus, visitStatus, locationStatus, includeInactiveBrands,
     ],
   );
   const request = useMemo(() => buildReportRequest(tabId, filters, visitSubView), [tabId, filters, visitSubView]);
@@ -404,6 +414,7 @@ export const ReportsPage: React.FC = () => {
     setLocationStatus('ALL');
     setSearchQuery('');
     setDebouncedSearch('');
+    setIncludeInactiveBrands(false);
     clearDateFilter();
   };
 
@@ -571,13 +582,30 @@ export const ReportsPage: React.FC = () => {
                   Global Filter Engine
                 </span>
               </div>
-              <button
-                onClick={resetAllFilters}
-                className="font-label-md text-xs uppercase tracking-wider text-on-surface-variant hover:text-primary flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" /> Reset Filters
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <BrandScopeToggle
+                  includeInactive={includeInactiveBrands}
+                  onChange={(v) => {
+                    setIncludeInactiveBrands(v);
+                    if (!v) setSelectedBrand('ALL'); // a discontinued brand cannot stay selected in the active view
+                  }}
+                  hiddenBrands={businessBI?.hidden_brands ?? discontinuedBrands}
+                  disabled={na('brandScope')}
+                  disabledReason={FILTER_TOOLTIP_NOT_APPLICABLE}
+                />
+                <button
+                  onClick={resetAllFilters}
+                  className="font-label-md text-xs uppercase tracking-wider text-on-surface-variant hover:text-primary flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" /> Reset Filters
+                </button>
+              </div>
             </div>
+            {!na('brandScope') && (
+              <p data-testid="brand-scope-note" className="text-[11px] text-on-surface-variant">
+                {brandScopeNote(includeInactiveBrands, businessBI?.hidden_brands ?? discontinuedBrands)}
+              </p>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
               {/* Period / Month (multi-select) */}
@@ -801,7 +829,19 @@ export const ReportsPage: React.FC = () => {
           </div>
         </Card>
       ) : (
-        <AppliedFiltersStrip items={[]} notes={semanticsNotes} />
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <BrandScopeToggle
+              includeInactive={includeInactiveBrands}
+              onChange={setIncludeInactiveBrands}
+              hiddenBrands={discontinuedBrands}
+            />
+            <span data-testid="brand-scope-note" className="text-[11px] text-on-surface-variant">
+              {brandScopeNote(includeInactiveBrands, discontinuedBrands)}
+            </span>
+          </div>
+          <AppliedFiltersStrip items={[]} notes={semanticsNotes} />
+        </div>
       )}
 
       {selectedHistoryLabel && request.params.month && (
@@ -1513,13 +1553,23 @@ export const ReportsPage: React.FC = () => {
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 mt-4 pt-3 border-t border-surface-container-highest">
-                    <div className="p-2 bg-surface-container-low rounded-lg border border-surface-container-highest">
-                      <span className="font-caption text-[11px] uppercase tracking-wider text-on-surface-variant block mb-0.5">Total Sales</span>
-                      <span className="font-headline-sm text-sm font-bold text-primary block">{formatCurrency(period.total_sales)}</span>
+                    <div className="p-2 bg-surface-container-low rounded-lg border border-surface-container-highest" title="Live from Tally, in the brand scope">
+                      <span className="font-caption text-[11px] uppercase tracking-wider text-on-surface-variant block mb-0.5">
+                        Sales {includeInactiveBrands ? '(all brands)' : '(active brands)'}
+                      </span>
+                      <span className="font-headline-sm text-sm font-bold text-primary block" data-testid="period-scope-sales">
+                        {formatCurrency(period.scope_sales ?? period.total_sales)}
+                      </span>
+                      <span className="text-[10px] text-on-surface-variant block">Month close: {formatCurrency(period.total_sales)}</span>
                     </div>
-                    <div className="p-2 bg-surface-container-low rounded-lg border border-surface-container-highest">
-                      <span className="font-caption text-[11px] uppercase tracking-wider text-on-surface-variant block mb-0.5">Collections</span>
-                      <span className="font-headline-sm text-sm font-bold text-primary block">{formatCurrency(period.total_collection)}</span>
+                    <div className="p-2 bg-surface-container-low rounded-lg border border-surface-container-highest" title="Live from Tally, in the brand scope">
+                      <span className="font-caption text-[11px] uppercase tracking-wider text-on-surface-variant block mb-0.5">
+                        Collections {includeInactiveBrands ? '(all brands)' : '(active brands)'}
+                      </span>
+                      <span className="font-headline-sm text-sm font-bold text-primary block">
+                        {formatCurrency(period.scope_collection ?? period.total_collection)}
+                      </span>
+                      <span className="text-[10px] text-on-surface-variant block">Month close: {formatCurrency(period.total_collection)}</span>
                     </div>
                     <div className="p-2 bg-surface-container-low rounded-lg border border-surface-container-highest" title={period.outstanding_note ?? undefined}>
                       <span className="font-caption text-[11px] uppercase tracking-wider text-on-surface-variant block mb-0.5">Market OS</span>

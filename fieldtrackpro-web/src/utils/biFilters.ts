@@ -12,6 +12,8 @@ export interface BrandFilterOption {
   name: string;
   records: number;
   unattributed: boolean;
+  /** 3.5: false for a discontinued brand (offered only with "Include discontinued brands"). */
+  active?: boolean;
 }
 
 export const UNATTRIBUTED_BRAND = 'Unattributed';
@@ -61,7 +63,7 @@ export function periodOptions(periods: MonthlyReportingPeriod[], history: Dashbo
 export function brandOptions(brands: BrandFilterOption[]): MultiSelectOption[] {
   return brands.map((b) => ({
     value: b.name,
-    label: b.unattributed ? 'Unattributed (no brand in Tally)' : b.name,
+    label: b.unattributed ? 'Unattributed (no brand in Tally)' : b.active === false ? `${b.name} (discontinued)` : b.name,
     hint: b.records.toLocaleString('en-IN'),
   }));
 }
@@ -100,6 +102,27 @@ export function biFiltersFromSearch(sp: URLSearchParams): BiFilterValues {
   });
   if (out.ageingBucket !== 'ALL' && !AGEING_BUCKETS.some((b) => b.key === out.ageingBucket)) out.ageingBucket = 'ALL';
   return out;
+}
+
+/**
+ * 3.5 brand scope, shared by the Dashboard and Reports & Collections. Default = ACTIVE brands only (the brand master
+ * in Settings > Brand Management) plus unattributed money; `?brands=all` = include discontinued brands (history).
+ * The backend applies the same rule to every card, table and export (services/brand_scope.py).
+ */
+export const BRAND_SCOPE_QUERY_KEY = 'brands';
+export const includeInactiveFromSearch = (sp: URLSearchParams): boolean => sp.get(BRAND_SCOPE_QUERY_KEY) === 'all';
+export function writeBrandScopeToSearch(sp: URLSearchParams, includeInactive: boolean): URLSearchParams {
+  const next = new URLSearchParams(sp);
+  if (includeInactive) next.set(BRAND_SCOPE_QUERY_KEY, 'all');
+  else next.delete(BRAND_SCOPE_QUERY_KEY);
+  return next;
+}
+export function brandScopeNote(includeInactive: boolean, hidden: string[] | undefined): string {
+  if (includeInactive) return 'History view: discontinued brands are included in every figure.';
+  const list = (hidden || []).filter(Boolean);
+  return list.length
+    ? `Active brands only. Discontinued brands are hidden from every card, table and export: ${list.join(', ')}. Their history is kept - switch on "Include discontinued brands" to see it.`
+    : 'Active brands only.';
 }
 
 /** Write the filters into the URL params (other params such as ?tab= are kept). */

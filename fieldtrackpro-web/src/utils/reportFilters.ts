@@ -29,7 +29,8 @@ export type FilterKey =
   | 'search'
   | 'collectionStatus'
   | 'visitStatus'
-  | 'locationStatus';
+  | 'locationStatus'
+  | 'brandScope';
 
 export interface ReportFilterState {
   month: string; // 'ALL' or one or more YYYY-MM / FYyyyy-yy, comma-joined
@@ -44,6 +45,8 @@ export interface ReportFilterState {
   collectionStatus: string; // '' = all
   visitStatus: string; // 'ALL' or status
   locationStatus: string; // 'ALL' or status
+  /** 3.5: include discontinued (inactive) brands - history view. Default false = active brands only. */
+  includeInactiveBrands?: boolean;
 }
 
 export const emptyReportFilters: ReportFilterState = {
@@ -59,19 +62,20 @@ export const emptyReportFilters: ReportFilterState = {
   collectionStatus: '',
   visitStatus: 'ALL',
   locationStatus: 'ALL',
+  includeInactiveBrands: false,
 };
 
 /** The filters that actually change the data on each tab (everything else is disabled in the UI). */
 export function applicableFilters(tab: ReportTabId, visitSubView: VisitSubView = 'register'): FilterKey[] {
   switch (tab) {
     case 'financial_bi':
-      return ['month', 'dates', 'brand', 'zone', 'area', 'employee'];
+      return ['month', 'dates', 'brand', 'zone', 'area', 'employee', 'brandScope'];
     case 'collections_workbench':
-      return ['dates', 'zone', 'area', 'employee', 'collectionStatus', 'search'];
+      return ['dates', 'zone', 'area', 'employee', 'collectionStatus', 'search', 'brandScope'];
     case 'outstanding':
-      return ['month', 'dates', 'brand', 'zone', 'area', 'employee', 'ageing', 'search'];
+      return ['month', 'dates', 'brand', 'zone', 'area', 'employee', 'ageing', 'search', 'brandScope'];
     case 'outlets':
-      return ['month', 'dates', 'brand', 'zone', 'area', 'employee', 'locationStatus', 'search'];
+      return ['month', 'dates', 'brand', 'zone', 'area', 'employee', 'locationStatus', 'search', 'brandScope'];
     case 'employees':
       return ['dates', 'zone', 'area', 'employee', 'search'];
     case 'visits':
@@ -79,6 +83,7 @@ export function applicableFilters(tab: ReportTabId, visitSubView: VisitSubView =
         ? ['dates', 'zone', 'area', 'employee', 'search']
         : ['dates', 'zone', 'area', 'employee', 'visitStatus', 'search'];
     case 'monthly':
+      return ['brandScope'];
     default:
       return [];
   }
@@ -170,6 +175,7 @@ export function buildReportRequest(
   const datesOn = applies.has('dates');
   const hasDates = datesOn && (!!f.startDate || !!f.endDate);
 
+  if (applies.has('brandScope') && f.includeInactiveBrands) p.include_inactive_brands = 'true';
   if (report === 'monthly_periods') {
     p.only_with_data = 'true';
     return { report, params: p };
@@ -234,6 +240,7 @@ export function describeAppliedFilters(req: ReportRequest, lookups: FilterLookup
   }
   if (p.month) out.push({ label: 'Period', value: splitCsv(p.month).map(formatMonthLabel).join(', ') });
   if (p.brand) out.push({ label: 'Brand', value: splitCsv(p.brand).join(', ') });
+  if (p.include_inactive_brands === 'true') out.push({ label: 'Brands', value: 'Including discontinued (history)' });
   const zone = p.zone_id ?? p.territory_id;
   if (zone) out.push({ label: 'Zone', value: lookups.zones.find((z) => z.id === zone)?.name ?? zone });
   if (p.area_id) out.push({ label: 'Area', value: lookups.areas.find((a) => a.id === p.area_id)?.name ?? p.area_id });
@@ -282,7 +289,13 @@ export function tabSemanticsNotes(tab: ReportTabId, f: ReportFilterState, visitS
         : 'Dates are Asia/Kolkata (IST) days of the scheduled visit time.',
     );
   } else if (tab === 'monthly') {
-    notes.push('Filters do not apply to Monthly Snapshots - every accounting period with data is listed.');
+    notes.push(
+      'Every accounting period with data is listed. "Sales / Collection" follow the brand scope (live from Tally); ' +
+        'the month-close columns are the stored all-brand figures of the close.',
+    );
+  }
+  if (applicableFilters(tab, visitSubView).includes('brandScope') && !f.includeInactiveBrands) {
+    notes.push('Active brands only: discontinued brands are left out of every figure (their history is kept).');
   }
   if (fosNotAppliedOnTab(tab, f, visitSubView)) {
     notes.push('This tab filters by one FOS at a time. Several FOS are selected, so the FOS filter is not applied here.');

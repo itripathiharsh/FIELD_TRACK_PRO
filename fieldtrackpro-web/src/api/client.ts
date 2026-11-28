@@ -1970,8 +1970,44 @@ export class ApiClient {
 
   /** Generic loader used by the Reports page: the same (report, params) pair is later used for the export. */
   /** Brands to offer in the Dashboard / Reports brand filter (brands with Tally records + 'Unattributed'). */
-  async getBrandFilterOptions(): Promise<import('../utils/biFilters').BrandFilterOption[]> {
-    return this.request('/api/v1/brands/filter-options');
+  async getBrandFilterOptions(includeInactive = false): Promise<import('../utils/biFilters').BrandFilterOption[]> {
+    return this.request(`/api/v1/brands/filter-options${includeInactive ? '?include_inactive_brands=true' : ''}`);
+  }
+
+  // ---- 3.5 brand attribution (rules, dry-run / apply re-attribution, runs, revert) ----
+  async getBrandAttributionRules(): Promise<import('../types').BrandAttributionRule[]> {
+    return this.request('/api/v1/brands/attribution/rules');
+  }
+
+  async createBrandAttributionRule(body: {
+    match_type: 'VOUCHER_TYPE' | 'LEDGER_GROUP'; pattern: string; brand: string; is_active?: boolean; note?: string;
+  }): Promise<import('../types').BrandAttributionRule> {
+    return this.request('/api/v1/brands/attribution/rules', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  async updateBrandAttributionRule(id: string, body: { is_active?: boolean; brand?: string; note?: string }):
+    Promise<import('../types').BrandAttributionRule> {
+    return this.request(`/api/v1/brands/attribution/rules/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+  }
+
+  async previewBrandReattribution(): Promise<import('../types').BrandReattributionResult> {
+    return this.request('/api/v1/brands/attribution/preview', { method: 'POST' });
+  }
+
+  async applyBrandReattribution(): Promise<import('../types').BrandReattributionResult> {
+    return this.request('/api/v1/brands/attribution/apply', { method: 'POST' });
+  }
+
+  async getBrandReattributionRuns(): Promise<import('../types').BrandReattributionRun[]> {
+    return this.request('/api/v1/brands/attribution/runs');
+  }
+
+  async revertBrandReattributionRun(runId: string): Promise<{ run_id: string; reverted: number; conflicts: number }> {
+    return this.request(`/api/v1/brands/attribution/runs/${runId}/revert`, { method: 'POST' });
+  }
+
+  async getUnattributedBrandGroups(): Promise<Array<{ ledger_group: string | null; invoices: number; amount: string }>> {
+    return this.request('/api/v1/brands/attribution/unattributed');
   }
 
   async getBrandReconciliation(): Promise<{
@@ -2009,9 +2045,12 @@ export class ApiClient {
     return { blob, filename: filenameFromContentDisposition(headers.get('Content-Disposition')) };
   }
 
-  async getMonthlyPeriods(onlyWithData?: boolean): Promise<MonthlyReportingPeriod[]> {
-    const q = onlyWithData ? '?only_with_data=true' : '';
-    return this.request<MonthlyReportingPeriod[]>(`/api/v1/reports/monthly-periods${q}`);
+  async getMonthlyPeriods(onlyWithData?: boolean, includeInactiveBrands?: boolean): Promise<MonthlyReportingPeriod[]> {
+    const p = new URLSearchParams();
+    if (onlyWithData) p.set('only_with_data', 'true');
+    if (includeInactiveBrands) p.set('include_inactive_brands', 'true');
+    const q = p.toString();
+    return this.request<MonthlyReportingPeriod[]>(`/api/v1/reports/monthly-periods${q ? `?${q}` : ''}`);
   }
 
   async getMonthlyPeriodReview(periodId: string): Promise<import('../types').MonthlyPeriodReviewSummary> {
@@ -2508,8 +2547,10 @@ export class ApiClient {
     employee_id?: string;
     ageing_bucket?: string;
     month?: string;
+    include_inactive_brands?: boolean;
   }): Promise<import('../types').DashboardSummaryResponse> {
     const p: Record<string, string> = {};
+    if (params?.include_inactive_brands) p.include_inactive_brands = 'true';
     if (params?.brand && params.brand !== 'ALL') p.brand = params.brand;
     if (params?.zone_id && params.zone_id !== 'ALL') p.zone_id = params.zone_id;
     if (params?.area_id && params.area_id !== 'ALL') p.area_id = params.area_id;

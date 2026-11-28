@@ -639,11 +639,12 @@ describe('ReportsPage - filters reach the API (no silent no-ops)', () => {
         expect(await screen.findByText('01/10/2026 01:33')).toBeInTheDocument();
     });
 
-    it('Monthly Snapshots: no filters apply (all controls hidden) and the page says why', async () => {
+    it('Monthly Snapshots: only the brand-scope switch applies (other controls hidden) and the page says why', async () => {
         const calls = setupApi();
         renderWithProviders(<ReportsPage />);
         await openTab('monthly');
-        expect(await screen.findByText(/filters do not apply to monthly snapshots/i)).toBeInTheDocument();
+        expect(await screen.findByText(/every accounting period with data is listed/i)).toBeInTheDocument();
+        expect(screen.getByLabelText(/include discontinued brands/i)).not.toBeChecked();
         expect(screen.queryByLabelText('Brand')).not.toBeInTheDocument();
         expect(calls['business-summary'] ?? []).toHaveLength(1); // only the first (default) tab loaded data
     });

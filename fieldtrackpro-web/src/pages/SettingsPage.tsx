@@ -34,6 +34,7 @@ import { ErrorBanner } from '../components/ui/ErrorBanner';
 import { Card } from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { AddBrandModal } from '../components/ui/AddBrandModal';
+import { BrandAttributionPanel } from '../components/settings/BrandAttributionPanel';
 import { Modal } from '../components/ui/Modal';
 import { ENV } from '../config/env';
 import { apiClient } from '../api/client';
@@ -537,6 +538,10 @@ export const SettingsPage: React.FC = () => {
               </div>
             )}
           </div>
+          <BrandAttributionPanel
+            brandNames={brands.filter((b) => b.is_active).map((b) => b.name)}
+            canEdit /* Settings is an AdminRoute: only ADMIN / SUPER_ADMIN reach it */
+          />
         </Card>
       )}
 
