@@ -2048,6 +2048,14 @@ export class ApiClient {
     return this.request(`/api/v1/reports/analytics?${q.toString()}`);
   }
 
+  /** 3.5 Statistics & Analytics: each FOS this month vs last month, and the day-by-day running total. */
+  async getAnalyticsFos(p: { month: string; employeeId?: string; includeInactiveBrands?: boolean }): Promise<import('../types').AnalyticsFosData> {
+    const q = new URLSearchParams({ month: p.month });
+    if (p.employeeId) q.set('employee_id', p.employeeId);
+    if (p.includeInactiveBrands) q.set('include_inactive_brands', 'true');
+    return this.request(`/api/v1/reports/analytics/fos?${q.toString()}`);
+  }
+
   async getBrandFilterOptions(includeInactive = false): Promise<import('../utils/biFilters').BrandFilterOption[]> {
     return this.request(`/api/v1/brands/filter-options${includeInactive ? '?include_inactive_brands=true' : ''}`);
   }

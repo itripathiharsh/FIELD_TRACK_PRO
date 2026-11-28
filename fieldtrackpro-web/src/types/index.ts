@@ -2491,3 +2491,18 @@ export interface AnalyticsData {
   ageing: { as_of: string | null; total: string; buckets: Array<{ label: string; amount: string }> };
   rules: string;
 }
+
+export interface AnalyticsFosRow {
+  employee_id: string; name: string | null; team_leader: string | null; is_team_leader: boolean; outlets: number;
+  sales_current: string; sales_previous: string; sales_change_pct: number | null;
+  collection_current: string; collection_previous: string; collection_change_pct: number | null;
+}
+export interface AnalyticsFosData {
+  month: string; previous_month: string; days_in_month: number; last_day_with_data: number;
+  fos: AnalyticsFosRow[];
+  daily: { employee_id: string | null; label: string; points: Array<{
+    day: number; sales_current: string | null; sales_previous: string | null;
+    collection_current: string | null; collection_previous: string | null }> };
+  same_day: { day: number; sales_current: string; sales_previous: string; collection_current: string; collection_previous: string };
+  sales_not_credited_to_fos: string; rules: string;
+}
