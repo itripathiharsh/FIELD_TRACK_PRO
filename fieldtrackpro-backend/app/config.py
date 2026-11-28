@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     # (employees register the initial pins; almost no outlet has GPS yet). Later proofs never are: a different
     # place is a CHANGE_REQUEST for the admin. Set False to send first proofs to admin review instead.
     outlet_proof_first_location_auto_accept: bool = True
+    # 3.5: a NEW shop submitted from the field with its first live photo + GPS (auto-accepted above) is approved at
+    # once as a live outlet (same rule as an existing outlet's first location). It still goes to admin review when the
+    # officer overrode a duplicate warning, or a duplicate appeared meanwhile. Set False to review every new shop.
+    new_outlet_auto_approve_with_proof: bool = True
     # 3.4 reliable uploads: a photo that reaches the server AFTER the live window (outlet_proof_max_age_seconds),
     # because it waited in the phone's retry queue on a slow or absent network, is still stored (never thrown away)
     # up to this age, but is NEVER auto-accepted/confirmed: it waits for admin review with upload_delay_s set.

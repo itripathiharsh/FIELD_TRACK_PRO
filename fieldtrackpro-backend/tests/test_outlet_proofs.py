@@ -724,38 +724,39 @@ async def test_model_check_constraint_requires_target(env):
 # Release 3.3: the first photo + GPS of a NEW outlet is accepted automatically (agreed rule)
 # ---------------------------------------------------------------------------
 
-async def test_new_outlet_proof_is_auto_accepted_and_outlet_still_needs_approval(env, client, monkeypatch):
+async def test_new_outlet_with_live_proof_is_approved_at_once(env, client, monkeypatch):
+    """3.5: FIRST PHOTO + GPS = AUTOMATIC APPROVAL for a new shop too: it becomes a live outlet (assigned to the
+    officer, location VERIFIED from the proof) without waiting in New Outlet Approvals."""
     monkeypatch.setattr(settings, "outlet_proof_first_location_auto_accept", True)
+    monkeypatch.setattr(settings, "new_outlet_auto_approve_with_proof", True)
     admin = hdr(env["admin"].id, Role.ADMIN)
     ub = (await upload(client, hdr(env["ua"].id), make_image(140), lat=LAT, lon=LON, acc=17.8)).json()
     r = await client.post("/api/v1/customers/prospect", headers=hdr(env["ua"].id),
                           json=prospect_body(env, outlet_proof_id=ub["id"]))
     assert r.status_code == 201, r.text
-    pid = r.json()["prospect_id"]
+    assert r.json()["status"] == "CREATED" and r.json()["customer"]["location_status"] == "VERIFIED", r.text
     p = await get_proof(ub["id"])
     assert p.kind == "INITIAL" and p.status == "APPROVED" and p.auto_accepted and p.reviewed_by is None
-    assert p.customer_id is None, "the outlet does not exist until the request is approved"
-    pending = await client.get("/api/v1/customers/outlet-proofs", params={"status": "PENDING", "limit": 200}, headers=admin)
-    items = pending.json()["items"] if isinstance(pending.json(), dict) else pending.json()
+    assert p.customer_id is not None and p.is_primary, "the shop is live with this photo / GPS as its own"
+    env["customers"].append(p.customer_id)
+    pending = await client.get("/api/v1/customers/prospects", params={"status": "PENDING"}, headers=admin)
+    assert r.json()["prospect_id"] not in {x["id"] for x in pending.json()}, "never waits in New Outlet Approvals"
+    proofs = await client.get("/api/v1/customers/outlet-proofs", params={"status": "PENDING", "limit": 200}, headers=admin)
+    items = proofs.json()["items"] if isinstance(proofs.json(), dict) else proofs.json()
     assert ub["id"] not in {x["id"] for x in items}, "never in the Outlet Verification queue"
-    # The new outlet itself is still an admin decision; approving it makes this photo/GPS its official ones.
-    ap = await client.post(f"/api/v1/customers/prospects/{pid}/approve", headers=admin)
-    assert ap.status_code == 200, ap.text
-    cust = ap.json()
-    assert cust["location_status"] == "VERIFIED" and cust["primary_outlet_proof_id"] == ub["id"]
-    p = await get_proof(ub["id"])
-    assert p.customer_id == uuid.UUID(cust["id"]) and p.is_primary and p.status == "APPROVED"
-    assert p.auto_accepted and p.reviewed_by is None, "the system acceptance stays the proof's history"
-    env["customers"].append(uuid.UUID(cust["id"]))
 
 
-async def test_rejecting_a_new_outlet_rejects_its_auto_accepted_proof(env, client, monkeypatch):
+async def test_new_outlet_goes_to_admin_review_when_auto_approval_is_off_and_rejection_rejects_proof(env, client, monkeypatch):
     monkeypatch.setattr(settings, "outlet_proof_first_location_auto_accept", True)
+    monkeypatch.setattr(settings, "new_outlet_auto_approve_with_proof", False)
     admin = hdr(env["admin"].id, Role.ADMIN)
     ub = (await upload(client, hdr(env["ua"].id), make_image(141))).json()
-    pid = (await client.post("/api/v1/customers/prospect", headers=hdr(env["ua"].id),
-                             json=prospect_body(env, outlet_proof_id=ub["id"]))).json()["prospect_id"]
-    assert (await get_proof(ub["id"])).status == "APPROVED"
+    res = await client.post("/api/v1/customers/prospect", headers=hdr(env["ua"].id),
+                            json=prospect_body(env, outlet_proof_id=ub["id"]))
+    assert res.json()["status"] == "PENDING_APPROVAL"
+    pid = res.json()["prospect_id"]
+    p = await get_proof(ub["id"])
+    assert p.status == "APPROVED" and p.customer_id is None, "photo accepted, shop waits for the admin"
     r = await client.post(f"/api/v1/customers/prospects/{pid}/reject", headers=admin, json={"reason": "not our dealer"})
     assert r.status_code == 200
     p = await get_proof(ub["id"])

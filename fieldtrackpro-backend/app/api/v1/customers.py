@@ -88,6 +88,16 @@ async def create_customer_prospect(
         )
 
     prospect = await customer_prospect_service.submit_prospect(data, current_user, session)
+    if prospect.status == ProspectStatus.APPROVED and prospect.resulting_customer_id:
+        # 3.5: first live photo + GPS -> approved automatically, the outlet is live now.
+        customer = await customer_service.get_customer(prospect.resulting_customer_id, session) \
+            if hasattr(customer_service, "get_customer") else None
+        return CustomerProspectSubmitResponse(
+            status="CREATED",
+            message="Outlet approved automatically (first live photo + GPS) and is now live.",
+            customer=CustomerRead.from_model(customer),
+            prospect_id=prospect.id,
+        )
     return CustomerProspectSubmitResponse(
         status="PENDING_APPROVAL",
         message="Submitted for admin approval. The outlet will appear once approved.",

@@ -163,6 +163,24 @@ async def submit_prospect(
         "event=customer_prospect_submit result=success request_id=%s prospect_id=%s name=%s employee_id=%s",
         req_id, prospect.id, prospect.name, employee.id,
     )
+
+    # 3.5: FIRST PHOTO + GPS = AUTOMATIC APPROVAL for a new shop too (as for an existing outlet's first location).
+    # Only when the live photo passed every capture check and was auto-accepted, and the officer did NOT override a
+    # duplicate warning (force). The system user is the reviewer; anything that fails here stays pending for an admin.
+    if (settings.new_outlet_auto_approve_with_proof and proof is not None and not data.force
+            and proof.status == "APPROVED" and getattr(proof, "auto_accepted", False)):
+        try:
+            from app.services.tally_sync_service import _get_system_user_id
+            system_user = await session.get(User, await _get_system_user_id(session))
+            await approve_prospect(prospect.id, system_user, session)
+            await session.refresh(prospect, attribute_names=["status", "reviewed_by", "reviewed_at", "resulting_customer_id"])
+            logger.info("event=customer_prospect_auto_approve result=approved request_id=%s prospect_id=%s customer_id=%s",
+                        req_id, prospect.id, prospect.resulting_customer_id)
+        except BaseAPIException as ex:  # e.g. a duplicate appeared meanwhile: keep it for the admin
+            await session.rollback()
+            logger.info("event=customer_prospect_auto_approve result=kept_pending request_id=%s prospect_id=%s reason=%s",
+                        req_id, prospect.id, ex.error_code)
+            await session.refresh(prospect)
     return prospect
 
 
