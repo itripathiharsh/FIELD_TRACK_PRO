@@ -32,6 +32,8 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 0 = whole month, 1..5 = week of the month - the Team Leader / admin chooses which goal to set.
+  const [period, setPeriod] = useState<number>(0);
 
   const load = useCallback(async () => {
     setError(null);
@@ -55,6 +57,23 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
 
   useEffect(() => { void load(); }, [load]);
 
+  const blockOf = (r: GoalRow, p: number) => (p === 0 ? r.month : r.weeks.find((w) => w.week === p));
+  const periodTotals = useMemo(() => {
+    const t = { count: 0, salesGoal: 0, collGoal: 0, salesAch: 0, collAch: 0 };
+    for (const r of data?.rows || []) {
+      const b = p0(r);
+      if (!b?.set) continue;
+      t.count += 1;
+      t.salesGoal += Number(b.sales_goal);
+      t.collGoal += Number(b.collection_goal);
+      t.salesAch += Number(b.sales_achieved);
+      t.collAch += Number(b.collection_achieved);
+    }
+    return t;
+    function p0(r: GoalRow) {
+      return period === 0 ? r.month : r.weeks.find((w) => w.week === period);
+    }
+  }, [data, period]);
   const editable = useMemo(() => (data?.rows || []).some((r) => r.can_edit), [data]);
   const set = (k: string, f: keyof Vals, v: string) =>
     setEdits((prev) => ({ ...prev, [k]: { ...prev[k], [f]: v.replace(/[^0-9.]/g, '') } }));
@@ -193,44 +212,70 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
           </p>
         </>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs" data-testid="goal-team-table">
-            <thead className="bg-surface-container-low text-[10px] uppercase tracking-wider text-on-surface-variant">
-              <tr>
-                <th className="px-2 py-2 text-left">Field officer</th>
-                <th className="px-2 py-2 text-right">Sales goal</th>
-                <th className="px-2 py-2 text-right">Current collection goal</th>
-                <th className="px-2 py-2 text-right">Old outstanding goal</th>
-                <th className="px-2 py-2 text-right">Sales achieved</th>
-                <th className="px-2 py-2 text-right">Collected</th>
-                <th className="px-2 py-2 text-right">Still to plan</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-surface-container-highest">
-              {(data?.rows || []).map((r) => (
-                <tr key={r.employee_id}>
-                  <td className="px-2 py-1.5 font-semibold">{r.employee_name}</td>
-                  {inputs(r, 0)}
-                  <td className="px-2 py-1.5 text-right">{formatMoney(r.month.sales_achieved)}{r.month.set ? ` (${pct(r.month.sales_pct)})` : ''}</td>
-                  <td className="px-2 py-1.5 text-right">{formatMoney(r.month.collection_achieved)}{r.month.set ? ` (${pct(r.month.collection_pct)})` : ''}</td>
-                  <td className="px-2 py-1.5 text-right">{r.month.set ? formatMoney(r.planned.sales_gap) : '—'}</td>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Goal period" data-testid="goal-period">
+            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">Set goals for</span>
+            {[{ v: 0, label: 'Whole month' }, ...(data?.weeks || []).map((w) => ({
+              v: w.week, label: `Week ${w.week} (${formatCalendarDate(w.start).slice(0, 5)}–${formatCalendarDate(w.end).slice(0, 5)})`,
+            }))].map((o) => (
+              <button
+                key={o.v}
+                type="button"
+                aria-pressed={period === o.v}
+                onClick={() => setPeriod(o.v)}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                  period === o.v ? 'border-primary bg-primary text-on-primary' : 'border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container'
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs" data-testid="goal-team-table">
+              <thead className="bg-surface-container-low text-[10px] uppercase tracking-wider text-on-surface-variant">
+                <tr>
+                  <th className="px-2 py-2 text-left">Field officer</th>
+                  <th className="px-2 py-2 text-right">Sales goal</th>
+                  <th className="px-2 py-2 text-right">Current collection goal</th>
+                  <th className="px-2 py-2 text-right">Old outstanding goal</th>
+                  <th className="px-2 py-2 text-right">Sales achieved</th>
+                  <th className="px-2 py-2 text-right">Collected</th>
+                  {period === 0 && <th className="px-2 py-2 text-right">Still to plan</th>}
                 </tr>
-              ))}
-            </tbody>
-            {data && data.totals.fos_with_goal > 0 && (
-              <tfoot>
-                <tr className="font-semibold">
-                  <td className="px-2 py-2">Total ({data.totals.fos_with_goal} with a goal)</td>
-                  <td className="px-2 py-2 text-right">{formatMoney(data.totals.sales_goal)}</td>
-                  <td className="px-2 py-2 text-right" colSpan={2}>Collection {formatMoney(data.totals.collection_goal)}</td>
-                  <td className="px-2 py-2 text-right">{formatMoney(data.totals.sales_achieved)} ({pct(data.totals.sales_pct)})</td>
-                  <td className="px-2 py-2 text-right">{formatMoney(data.totals.collection_achieved)} ({pct(data.totals.collection_pct)})</td>
-                  <td />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-          <p className="mt-1 text-[11px] text-on-surface-variant">Pick a field officer above to set weekly goals.</p>
+              </thead>
+              <tbody className="divide-y divide-surface-container-highest">
+                {(data?.rows || []).map((r) => {
+                  const b = blockOf(r, period);
+                  return (
+                    <tr key={r.employee_id}>
+                      <td className="px-2 py-1.5 font-semibold">{r.employee_name}</td>
+                      {inputs(r, period)}
+                      <td className="px-2 py-1.5 text-right">{formatMoney(b?.sales_achieved || '0')}{b?.set ? ` (${pct(b.sales_pct)})` : ''}</td>
+                      <td className="px-2 py-1.5 text-right">{formatMoney(b?.collection_achieved || '0')}{b?.set ? ` (${pct(b.collection_pct)})` : ''}</td>
+                      {period === 0 && <td className="px-2 py-1.5 text-right">{r.month.set ? formatMoney(r.planned.sales_gap) : '—'}</td>}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              {periodTotals.count > 0 && (
+                <tfoot>
+                  <tr className="font-semibold">
+                    <td className="px-2 py-2">Total ({periodTotals.count} with a goal)</td>
+                    <td className="px-2 py-2 text-right">{formatMoney(periodTotals.salesGoal)}</td>
+                    <td className="px-2 py-2 text-right" colSpan={2}>Collection {formatMoney(periodTotals.collGoal)}</td>
+                    <td className="px-2 py-2 text-right">{formatMoney(periodTotals.salesAch)}</td>
+                    <td className="px-2 py-2 text-right">{formatMoney(periodTotals.collAch)}</td>
+                    {period === 0 && <td />}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+          <p className="text-[11px] text-on-surface-variant">
+            Choose the whole month or any week, then type the goals for each officer and save. Weeks are optional; you can
+            also open one officer above to see his month and all weeks together.
+          </p>
         </div>
       )}
       {data && <p className="text-[11px] text-on-surface-variant">{data.rules}</p>}

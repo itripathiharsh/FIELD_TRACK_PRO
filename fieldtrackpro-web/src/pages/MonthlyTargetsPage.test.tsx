@@ -87,6 +87,28 @@ describe('MonthlyTargetsPage (3.5)', () => {
       (init as RequestInit)?.method === 'POST' && String((init as RequestInit)?.body).includes('"sales_goal":"900000"'))).toBe(true));
   });
 
+  it('admin / Team Leader choose the period (month or a week) and set it for every officer from the team table', async () => {
+    signIn(ADMIN_USER);
+    const spy = mockApi({
+      ...baseRoutes(ADMIN_USER),
+      '/api/v1/employees': [{ id: FOS, full_name: 'Rahul Sharma', employee_code: 'EMP-001', user: { role: 'EMPLOYEE' } }],
+      '/api/v1/targets/team': [{ employee_id: FOS, full_name: 'Rahul Sharma', is_team_leader: false }],
+      '/api/v1/targets/summary': SUMMARY('COMPANY'),
+      '/api/v1/targets/goals': GOALS(true),
+      '/api/v1/targets': { period: '2026-11', locked: false, can_edit: true, viewer: 'ADMIN', rows: [], totals: TOTALS },
+    });
+    renderWithProviders(<MonthlyTargetsPage />, { route: '/targets?month=2026-11' });
+    const team = await screen.findByTestId('goal-team-table');
+    await waitFor(() => expect(within(team).getByText('Rahul Sharma')).toBeInTheDocument());
+    fireEvent.click(within(screen.getByTestId('goal-period')).getByRole('button', { name: /week 1/i }));
+    const wk = within(team).getByLabelText(/sales_goal week 1/) as HTMLInputElement;
+    fireEvent.change(wk, { target: { value: '250000' } });
+    fireEvent.click(within(screen.getByTestId('goals-panel')).getByRole('button', { name: /save goals/i }));
+    await waitFor(() => expect(spy.mock.calls.some(([u, init]) => String(u).endsWith('/targets/goals') &&
+      String((init as RequestInit)?.body).includes('"week":1') &&
+      String((init as RequestInit)?.body).includes('"sales_goal":"250000"'))).toBe(true));
+  });
+
   it('a FOS sees own targets read-only (no inputs, no save)', async () => {
     signIn(EMPLOYEE_USER);
     mockApi({
