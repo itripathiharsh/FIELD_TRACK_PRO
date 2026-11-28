@@ -22,7 +22,6 @@ import com.fieldtrackpro.android.ui.screens.media.MediaUploadScreen
 import com.fieldtrackpro.android.ui.screens.notifications.NotificationsListScreen
 import com.fieldtrackpro.android.ui.screens.planning.MonthlyPlanningScreen
 import com.fieldtrackpro.android.ui.screens.profile.ProfileSettingsScreen
-import com.fieldtrackpro.android.ui.screens.requirements.FormFillScreen
 import com.fieldtrackpro.android.ui.screens.requirements.RequirementFormScreen
 import com.fieldtrackpro.android.ui.screens.signature.SignatureScreen
 import com.fieldtrackpro.android.ui.screens.auth.ChangePasswordScreen
@@ -38,7 +37,6 @@ import com.fieldtrackpro.android.ui.viewmodel.AuthViewModel
 import com.fieldtrackpro.android.ui.viewmodel.CheckInViewModel
 import com.fieldtrackpro.android.ui.viewmodel.CheckOutViewModel
 import com.fieldtrackpro.android.ui.viewmodel.CollectionViewModel
-import com.fieldtrackpro.android.ui.viewmodel.FormFillViewModel
 import com.fieldtrackpro.android.ui.viewmodel.GeofenceViewModel
 import com.fieldtrackpro.android.ui.viewmodel.MediaViewModel
 import com.fieldtrackpro.android.ui.viewmodel.MonthlyPlanningViewModel
@@ -61,7 +59,6 @@ fun NavGraph(
     checkOutViewModel: CheckOutViewModel,
     mediaViewModel: MediaViewModel,
     requirementViewModel: RequirementViewModel,
-    formFillViewModel: FormFillViewModel,
     notificationViewModel: NotificationViewModel,
     signatureViewModel: SignatureViewModel,
     visitSummaryViewModel: VisitSummaryViewModel,
@@ -241,7 +238,6 @@ fun NavGraph(
                         Screen.AttachmentPreview.createRoute(mediaId, fileName, isPhoto)
                     )
                 },
-                onNavigateToFormFill = { vId, formId -> navController.navigate(Screen.FormFill.createRoute(vId, formId)) },
                 geofenceViewModel = geofenceViewModel,
                 onNavigateToMap = { cId -> navController.navigate(Screen.Map.createRoute(cId)) },
                 onNavigateToAccount = { vId, cId -> navController.navigate(Screen.OutletAccount.createRoute(vId, cId)) },
@@ -294,27 +290,6 @@ fun NavGraph(
                     collectionViewModel.resetCollectionState()
                     navController.popBackStack()
                 }
-            )
-        }
-
-        composable(
-            route = Screen.FormFill.route,
-            arguments = listOf(
-                navArgument("visitId") { type = NavType.StringType },
-                navArgument("formId") { type = NavType.StringType }
-            )
-        ) { backStackEntry ->
-            val visitId = backStackEntry.arguments?.getString("visitId") ?: ""
-            val formId = backStackEntry.arguments?.getString("formId") ?: ""
-            if (visitId.isBlank() || formId.isBlank()) {
-                LaunchedEffect(Unit) { navController.popBackStack() }
-                return@composable
-            }
-            FormFillScreen(
-                visitId = visitId,
-                formId = formId,
-                viewModel = formFillViewModel,
-                onNavigateBack = { navController.popBackStackSafely() }
             )
         }
 

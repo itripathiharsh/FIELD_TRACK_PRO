@@ -24,9 +24,11 @@ from app.models.employee import Employee
 from app.models.employee_customer_assignment import EmployeeCustomerAssignment
 from app.models.invoice import Invoice, InvoiceSource
 from app.models.monthly_reporting_period import MonthlyPeriodStatus, MonthlyReportingPeriod
+from app.models.monthly_goal import MonthlyGoal
 from app.models.monthly_target import MonthlyTarget
 from app.models.payment import Payment, PaymentBrandAllocation, PaymentMethod, PaymentSource, PaymentStatus
 from app.models.payment_invoice_allocation import PaymentInvoiceAllocation
+from app.models.planning_target import CompanyTarget, TeamLeaderTarget
 from app.models.user import Role, User
 from app.services.tally_sync_service import _get_system_user_id
 from tests.conftest import requires_db
@@ -100,7 +102,25 @@ async def w():
         yield ctx
     async with AsyncSessionLocal() as s:
         await s.execute(delete(MonthlyTarget).where(MonthlyTarget.customer_id.in_([ctx["A"], ctx["B"]])))
+        await s.execute(delete(MonthlyGoal).where(MonthlyGoal.employee_id.in_([ctx["f1"], ctx["f2"], ctx["f3"]])))
+        await s.execute(delete(TeamLeaderTarget).where(TeamLeaderTarget.team_leader_id == ctx["tl"]))
+        await s.execute(delete(CompanyTarget).where(CompanyTarget.period_year == 2024, CompanyTarget.period_month == 2))
         await s.commit()
+
+
+@pytest.fixture
+def present(monkeypatch):
+    """Treat the test month as the current month (FOS / Team Leader may only change the current or future months)."""
+    from app.services import planning_service
+    monkeypatch.setattr(planning_service, "is_past", lambda y, m: False)
+
+
+async def give_goals(w, *emps, sales="1000000", cur="1000000", old="500000"):
+    """The admin assigns each FOS a monthly target (what his outlet targets are capped by)."""
+    r = await w["c"].post("/api/v1/targets/goals", headers=tok(w["admin"]), json={"goals": [
+        {"month": MONTH, "employee_id": str(w[e]), "week": 0, "sales_goal": sales, "current_collection_goal": cur,
+         "old_outstanding_collection_goal": old} for e in emps]})
+    assert r.status_code == 200, r.text
 
 
 def body(w, emp, cust, sales="0", cur="0", old="0", **kw):
@@ -110,23 +130,25 @@ def body(w, emp, cust, sales="0", cur="0", old="0", **kw):
 
 @requires_db
 @pytest.mark.asyncio
-async def test_permissions_admin_team_leader_fos_accountant(w):
+async def test_permissions_admin_team_leader_fos_accountant(w, present):
     c = w["c"]
-    # FOS can never set targets, not even their own
-    assert (await c.post("/api/v1/targets", json=body(w, "f1", "A", "1"), headers=tok(w["u1"]))).status_code == 403
-    # Team Leader: own team yes, outside the team no
+    await give_goals(w, "f1", "f2")
+    # Outlet targets are the FOS's own job: he splits HIS target, never another FOS's
     assert (await c.post("/api/v1/targets", json=body(w, "f1", "A", "500000", "500000", "200000"),
-                         headers=tok(w["u_tl"]))).status_code == 201
+                         headers=tok(w["u1"]))).status_code == 201
+    assert (await c.post("/api/v1/targets", json=body(w, "f2", "B", "1"), headers=tok(w["u1"]))).status_code == 403
+    # Team Leader: read-only on outlet targets, even for his own team
+    assert (await c.post("/api/v1/targets", json=body(w, "f1", "A", "1"), headers=tok(w["u_tl"]))).status_code == 403
     assert (await c.post("/api/v1/targets", json=body(w, "f3", "B", "1"), headers=tok(w["u_tl"]))).status_code == 403
-    # Admin anyone
+    # Admin may revise anyone's
     assert (await c.post("/api/v1/targets", json=body(w, "f2", "B", "50000", "30000"), headers=tok(w["admin"]))).status_code == 201
     # Reading: FOS only own; Team Leader the team; Accountant everything
     mine = (await c.get("/api/v1/targets", params={"month": MONTH}, headers=tok(w["u1"]))).json()
-    assert {r["employee_id"] for r in mine["rows"]} == {str(w["f1"])} and mine["can_edit"] is False
+    assert {r["employee_id"] for r in mine["rows"]} == {str(w["f1"])} and mine["can_edit"] is True
     assert (await c.get("/api/v1/targets", params={"month": MONTH, "employee_id": str(w["f2"])},
                         headers=tok(w["u1"]))).status_code == 403
     team = (await c.get("/api/v1/targets", params={"month": MONTH}, headers=tok(w["u_tl"]))).json()
-    assert {r["employee_id"] for r in team["rows"]} >= {str(w["f1"]), str(w["f2"])} and team["can_edit"]
+    assert {r["employee_id"] for r in team["rows"]} >= {str(w["f1"]), str(w["f2"])} and team["can_edit"] is False
     acct = (await c.get("/api/v1/targets", params={"month": MONTH, "employee_id": str(w["f2"])}, headers=tok(w["acct"]))).json()
     assert len(acct["rows"]) == 1
     assert (await c.post("/api/v1/targets", json=body(w, "f2", "B", "1"), headers=tok(w["acct"]))).status_code == 403
@@ -136,6 +158,7 @@ async def test_permissions_admin_team_leader_fos_accountant(w):
 @pytest.mark.asyncio
 async def test_client_example_and_achievement_from_tally_data(w):
     c = w["c"]
+    await give_goals(w, "f1")
     r = await c.post("/api/v1/targets", json=body(w, "f1", "A", "500000", "500000", "200000"), headers=tok(w["admin"]))
     assert r.status_code == 201, r.text
     row = (await c.get("/api/v1/targets", params={"month": MONTH, "employee_id": str(w["f1"])},
@@ -154,6 +177,7 @@ async def test_client_example_and_achievement_from_tally_data(w):
 @pytest.mark.asyncio
 async def test_one_target_per_outlet_month_and_totals_never_double_count(w):
     c, h = w["c"], tok(w["admin"])
+    await give_goals(w, "f1", "f2")
     await c.post("/api/v1/targets", json=body(w, "f2", "B", "50000"), headers=h)
     # the same outlet-month planned again (for another FOS) updates the ONE target, it never adds a second one
     await c.post("/api/v1/targets", json=body(w, "f1", "B", "60000"), headers=h)

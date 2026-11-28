@@ -33,7 +33,6 @@ import com.fieldtrackpro.android.ui.viewmodel.AuthViewModel
 import com.fieldtrackpro.android.ui.viewmodel.CheckInViewModel
 import com.fieldtrackpro.android.ui.viewmodel.CheckOutViewModel
 import com.fieldtrackpro.android.ui.viewmodel.CollectionViewModel
-import com.fieldtrackpro.android.ui.viewmodel.FormFillViewModel
 import com.fieldtrackpro.android.ui.viewmodel.GeofenceViewModel
 import com.fieldtrackpro.android.ui.viewmodel.MediaViewModel
 import com.fieldtrackpro.android.ui.viewmodel.MonthlyPlanningViewModel
@@ -102,9 +101,6 @@ class MainActivity : ComponentActivity() {
     }
     private val notificationViewModel by viewModels<NotificationViewModel> {
         viewModelFactory { initializer { NotificationViewModel(tokenManager) } }
-    }
-    private val formFillViewModel by viewModels<FormFillViewModel> {
-        viewModelFactory { initializer { FormFillViewModel(tokenManager) } }
     }
     private val signatureViewModel by viewModels<SignatureViewModel> {
         viewModelFactory { initializer { SignatureViewModel(application, tokenManager) } }
@@ -238,7 +234,6 @@ class MainActivity : ComponentActivity() {
                         requirementViewModel = requirementViewModel,
                         geofenceViewModel = geofenceViewModel,
                         notificationViewModel = notificationViewModel,
-                        formFillViewModel = formFillViewModel,
                         signatureViewModel = signatureViewModel,
                         visitSummaryViewModel = visitSummaryViewModel,
                         collectionViewModel = collectionViewModel,
@@ -357,7 +352,6 @@ class MainActivity : ComponentActivity() {
         checkOutViewModel.resetState()
         mediaViewModel.resetState()
         requirementViewModel.reset()
-        formFillViewModel.resetState()
         signatureViewModel.resetState()
         visitSummaryViewModel.resetState()
         collectionViewModel.resetState()

@@ -155,11 +155,13 @@ def test_backup_check_states(tmp_path, monkeypatch):
     assert mon.check_backup().status == "OK"
     f.write_text(json.dumps({"status": "OK", "last_success_at": (now - timedelta(hours=40)).isoformat()}))
     r = mon.check_backup()
-    assert r.status == "CRITICAL" and "No successful backup for" in r.message
+    assert r.status == "CRITICAL" and "No successful backup for" in r.details["technical"]
+    assert "No data backup has completed for" in r.message and "systemctl" not in (r.message + r.action)
     f.write_text(json.dumps({"status": "FAILED", "error": "pg_dump: connection refused",
                              "last_success_at": (now - timedelta(hours=26)).isoformat()}))
     r = mon.check_backup()
-    assert r.status == "CRITICAL" and "FAILED" in r.message and "pg_dump" in r.message
+    assert r.status == "CRITICAL" and "FAILED" in r.details["technical"] and "pg_dump" in r.details["technical"]
+    assert r.message.startswith("Last night's data backup did not complete")
 
 
 def test_healthcheck_state_file(tmp_path, monkeypatch):

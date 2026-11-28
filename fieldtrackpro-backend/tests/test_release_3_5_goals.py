@@ -13,7 +13,7 @@ from app.database import AsyncSessionLocal
 from app.models.monthly_goal import MonthlyGoal
 from app.services.target_service import weeks_of
 from tests.conftest import requires_db
-from tests.test_release_3_5_targets import MONTH, body, tok, w  # noqa: F401  (fixture reuse)
+from tests.test_release_3_5_targets import MONTH, body, present, tok, w  # noqa: F401  (fixture reuse)
 
 D = Decimal
 
@@ -36,9 +36,17 @@ async def _cleanup(wd):
 
 @requires_db
 @pytest.mark.asyncio
-async def test_who_may_set_goals(w):
+async def test_who_may_set_goals(w, present):
     c = w["c"]
     try:
+        # the Team Leader can only hand out what the admin assigned to him
+        assert (await c.post("/api/v1/targets/goals", json={"goals": [goal(w, "f1", sales="1")]},
+                             headers=tok(w["u_tl"]))).status_code == 422          # no team target yet
+        lvl = {"month": MONTH, "sales_target": "1000000", "current_collection_target": "0",
+               "old_outstanding_collection_target": "0"}
+        assert (await c.put("/api/v1/targets/company", json=lvl, headers=tok(w["admin"]))).status_code == 200
+        assert (await c.put(f"/api/v1/targets/team-leaders/{w['tl']}", json={**lvl, "sales_target": "900000"},
+                            headers=tok(w["admin"]))).status_code == 200
         assert (await c.post("/api/v1/targets/goals", json={"goals": [goal(w, "f1", sales="1")]},
                              headers=tok(w["u1"]))).status_code == 403            # FOS never
         assert (await c.post("/api/v1/targets/goals", json={"goals": [goal(w, "f3", sales="1")]},

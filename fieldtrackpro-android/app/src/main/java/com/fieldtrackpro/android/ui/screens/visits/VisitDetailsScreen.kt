@@ -95,7 +95,6 @@ fun VisitDetailsScreen(
     onNavigateToMap: (String) -> Unit,
     onNavigateToSignature: (String) -> Unit,
     onNavigateToPreview: (mediaId: String, fileName: String, isPhoto: Boolean) -> Unit = { _, _, _ -> },
-    onNavigateToFormFill: (visitId: String, formId: String) -> Unit = { _, _ -> },
     onNavigateToAccount: (visitId: String, customerId: String) -> Unit = { _, _ -> },
     onNavigateToVisitSummary: (String) -> Unit = {},
     onNavigateToRequirementForm: (String) -> Unit = {},
@@ -105,8 +104,6 @@ fun VisitDetailsScreen(
     val geofenceUiState by geofenceViewModel.uiState.collectAsState()
 
     val context = LocalContext.current
-    val formRepository = remember { FormTemplateRepository(ApiClient.createFormTemplateApi(TokenManager.getInstance(context))) }
-    var requiredFormSubmission by remember { mutableStateOf<FormSubmissionDto?>(null) }
     var showSuggestLocationDialog by remember { mutableStateOf(false) }
     var proofReloadKey by remember { mutableStateOf(0) }
 
@@ -133,18 +130,6 @@ fun VisitDetailsScreen(
 
     LaunchedEffect(visitId) {
         viewModel.loadVisitDetails(visitId)
-    }
-
-    val currentRequiredFormId = (detailState as? VisitDetailState.Success)?.visit?.requiredFormId
-    LaunchedEffect(visitId, currentRequiredFormId) {
-        requiredFormSubmission = if (currentRequiredFormId != null) {
-            when (val res = formRepository.getSubmissionForVisit(currentRequiredFormId, visitId)) {
-                is Resource.Success -> res.data
-                else -> null
-            }
-        } else {
-            null
-        }
     }
 
     val successState = detailState as? VisitDetailState.Success
@@ -595,80 +580,6 @@ fun VisitDetailsScreen(
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
-
-                    // Required Form Card
-                    val requiredFormId = visit.requiredFormId
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, BrandLightGray, RoundedCornerShape(12.dp)),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = BrandWhite)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "REQUIRED FORM",
-                                    fontFamily = LeagueSpartanFamily,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.8.sp,
-                                    color = BrandNavy
-                                )
-                                if (requiredFormId != null) {
-                                    val isSubmitted = requiredFormSubmission?.status == "SUBMITTED"
-                                    StatusBadge(status = if (isSubmitted) "COMPLETED" else "PENDING")
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            if (requiredFormId == null) {
-                                Text(
-                                    "No mandatory audit form attached to this visit.",
-                                    fontFamily = LibreBaskervilleFamily,
-                                    fontSize = 13.sp,
-                                    color = TextSecondary
-                                )
-                            } else {
-                                val submission = requiredFormSubmission
-                                val isSubmitted = submission?.status == "SUBMITTED"
-
-                                if (isSubmitted) {
-                                    Text(
-                                        "Form responses captured and verified.",
-                                        fontFamily = LibreBaskervilleFamily,
-                                        fontSize = 13.sp,
-                                        color = TextSecondary
-                                    )
-                                } else {
-                                    Text(
-                                        "Complete the mandatory customer audit checklist.",
-                                        fontFamily = LibreBaskervilleFamily,
-                                        fontSize = 13.sp,
-                                        color = TextSecondary
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Button(
-                                        onClick = { onNavigateToFormFill(visit.id, requiredFormId) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = BrandGold)
-                                    ) {
-                                        Text(
-                                            "FILL REQUIRED FORM",
-                                            fontFamily = LeagueSpartanFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            color = BrandBlack
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
 
                     if (showSuggestLocationDialog && s.customer != null) {
                         com.fieldtrackpro.android.ui.screens.customers.OutletProofLocationDialog(

@@ -632,3 +632,35 @@ async def export_business_summary(
     tables = rt.build_bi_tables(dashboard, filters)
     pdf_tables = [tables[rt.BI_VIEWS.index(view)]]
     return await _file_response(format, tables, "Financial_BI", filtered, pdf_tables=pdf_tables)
+
+
+# ---------------------------------------------------------------------------
+# 10. STATISTICS & ANALYTICS (release 3.5): figures for the business charts
+# ---------------------------------------------------------------------------
+@router.get("/reports/analytics")
+async def get_analytics(
+    months: Optional[str] = Query(default=None, description="Comma-separated YYYY-MM months to compare (default: last 6)"),
+    brand: Optional[list[str]] = Query(default=None, description="Brand." + _MULTI_DOC),
+    zone_id: Optional[uuid.UUID] = Query(default=None, description="Zone / Territory ID"),
+    area_id: Optional[uuid.UUID] = Query(default=None, description="Area ID"),
+    include_inactive_brands: bool = Query(default=False, description="Include discontinued brands (history view)."),
+    session=Depends(get_async_session),
+):
+    """Monthly sales vs collections, brand mix and month-by-month comparison, zones, top outlets and money owed by
+    age - the same rules as the dashboard and Financial & BI (see services/analytics_service.py)."""
+    from app.services import analytics_service
+    return await analytics_service.get_analytics(
+        session, analytics_service.parse_months(months), brand=_multi(brand), zone_id=zone_id, area_id=area_id,
+        include_inactive_brands=include_inactive_brands)
+
+
+@router.get("/reports/analytics/fos")
+async def get_analytics_fos(
+    month: Optional[str] = Query(default=None, description="YYYY-MM (default: current month); compared with the month before"),
+    employee_id: Optional[uuid.UUID] = Query(default=None, description="FOS for the day-by-day line (default: whole company)"),
+    include_inactive_brands: bool = Query(default=False, description="Include discontinued brands (history view)."),
+    session=Depends(get_async_session),
+):
+    """Each field officer this month vs last month, and the running total day by day (this month vs last month)."""
+    from app.services import analytics_service
+    return await analytics_service.get_fos_comparison(session, month, employee_id, include_inactive_brands)

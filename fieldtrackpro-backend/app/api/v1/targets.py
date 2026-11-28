@@ -1,8 +1,13 @@
 """
 Monthly targets vs achievement (release 3.5, phases 5-6).
 
-Read:  every signed-in role (each sees only what services/target_service.Actor allows)
-Write: ADMIN / SUPER_ADMIN, or a Team Leader for the FOS reporting to them. A FOS never writes.
+Planning hierarchy (services/planning_service.py): Admin -> Team Leader -> FOS -> Outlet.
+  company target          ADMIN                              PUT /targets/company
+  Team Leader targets     ADMIN                              PUT /targets/team-leaders/{id}
+  FOS targets (goals)     the FOS's Team Leader (or ADMIN)   POST /targets/goals
+  outlet targets          the FOS himself (ADMIN may revise) POST /targets, /targets/bulk
+  role-based view                                            GET /targets/plan
+Read: every signed-in role (each sees only what services/target_service.Actor allows). The ACCOUNTANT never writes.
 """
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps.auth import CurrentUser, require_role
 from app.database import get_async_session
 from app.models.user import Role
+from app.services import planning_service as plan
 from app.services import target_service as svc
 
 router = APIRouter(prefix="/targets", tags=["targets"])
@@ -84,13 +90,22 @@ async def list_goals(user: CurrentUser, session: DbSession, month: str = Query(.
 @router.post("/goals", dependencies=[Writers])
 async def save_goals(body: GoalBulkIn, user: CurrentUser, session: DbSession):
     """Saves month (week 0) and week goals of one or more FOS in one transaction. ADMIN, or the FOS's Team Leader."""
-    saved = []
-    for g in body.goals:
+    saved, rows = [], []
+    # Month targets before weeks; caps are checked once everything is written, so moving an amount from one FOS to
+    # another in the same save never fails half-way.
+    for g in sorted(body.goals, key=lambda x: x.week):
         y, m = svc.parse_month(g.month)
         row = await svc.save_goal(session, user, year=y, month=m, employee_id=g.employee_id, week=g.week,
                                   sales_goal=g.sales_goal, current_collection_goal=g.current_collection_goal,
-                                  old_outstanding_collection_goal=g.old_outstanding_collection_goal, notes=g.notes)
+                                  old_outstanding_collection_goal=g.old_outstanding_collection_goal, notes=g.notes,
+                                  check_cap=False)
         saved.append(str(row.id))
+        rows.append(row)
+    actor = await svc.actor_for(session, user)
+    for row in rows:
+        await plan.check_fos_goal(session, actor, row.period_year, row.period_month, row.employee_id, row.week, {
+            "sales_target": row.sales_goal, "current_collection_target": row.current_collection_goal,
+            "old_outstanding_collection_target": row.old_outstanding_collection_goal})
     await session.commit()
     return {"saved": len(saved), "ids": saved}
 
@@ -102,12 +117,13 @@ async def suggest_outlets(user: CurrentUser, session: DbSession, employee_id: uu
     return await svc.suggest_outlets(session, user, employee_id, y, m)
 
 
-async def _save(session, user, body: TargetIn, target_id=None):
+async def _save(session, user, body: TargetIn, target_id=None, check_cap: bool = True):
     y, m = svc.parse_month(body.month)
     return await svc.save_target(
         session, user, year=y, month=m, employee_id=body.employee_id, customer_id=body.customer_id, brand=body.brand,
         sales_target=body.sales_target, current_collection_target=body.current_collection_target,
-        old_outstanding_collection_target=body.old_outstanding_collection_target, notes=body.notes, target_id=target_id)
+        old_outstanding_collection_target=body.old_outstanding_collection_target, notes=body.notes, target_id=target_id,
+        check_cap=check_cap)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Writers])
@@ -120,10 +136,61 @@ async def create_or_update_target(body: TargetIn, user: CurrentUser, session: Db
 
 @router.post("/bulk", dependencies=[Writers])
 async def save_targets_bulk(body: TargetBulkIn, user: CurrentUser, session: DbSession):
-    """Saves a planning grid in one transaction: all rows or none."""
-    ids = [str((await _save(session, user, row)).id) for row in body.targets]
+    """Saves a planning grid in one transaction: all rows or none. The FOS's outlet total is checked against his
+    assigned target once the whole grid is written."""
+    ids, plans = [], set()
+    for row in body.targets:
+        t = await _save(session, user, row, check_cap=False)
+        ids.append(str(t.id))
+        plans.add((t.period_year, t.period_month, t.employee_id))
+    zero = {f: Decimal("0") for f in plan.FIELDS}
+    for y, m, eid in plans:
+        await plan.check_outlet_target(session, y, m, eid, zero, None)
     await session.commit()
     return {"saved": len(ids), "ids": ids}
+
+
+# ---------------------------------------------------------------------------
+# Planning hierarchy: company and Team Leader targets, role-based view
+# ---------------------------------------------------------------------------
+class LevelTargetIn(BaseModel):
+    month: str = Field(..., description="YYYY-MM")
+    sales_target: Decimal = Field(default=Decimal("0"), ge=0)
+    current_collection_target: Decimal = Field(default=Decimal("0"), ge=0)
+    old_outstanding_collection_target: Decimal = Field(default=Decimal("0"), ge=0)
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+def _vals(body: LevelTargetIn) -> dict:
+    return {"sales_target": body.sales_target, "current_collection_target": body.current_collection_target,
+            "old_outstanding_collection_target": body.old_outstanding_collection_target}
+
+
+@router.get("/plan", dependencies=[AnyRole])
+async def get_plan(user: CurrentUser, session: DbSession, month: str = Query(..., description="YYYY-MM")):
+    """Role-based planning view. ADMIN / ACCOUNTANT: company target, every Team Leader with his FOS, direct FOS.
+    Team Leader: his assigned target, unallocated part and his FOS. FOS: his own target, actuals and still-to-plan."""
+    y, m = svc.parse_month(month)
+    return await plan.get_plan(session, user, y, m)
+
+
+@router.put("/company", dependencies=[AdminOnly])
+async def save_company_target(body: LevelTargetIn, user: CurrentUser, session: DbSession):
+    """The admin's company target for the month (stored on its own; never a sum of lower levels)."""
+    y, m = svc.parse_month(body.month)
+    row = await plan.save_company_target(session, user, y, m, _vals(body), body.notes)
+    await session.commit()
+    return {"id": str(row.id)}
+
+
+@router.put("/team-leaders/{team_leader_id}", dependencies=[AdminOnly])
+async def save_team_leader_target(team_leader_id: uuid.UUID, body: LevelTargetIn, user: CurrentUser,
+                                  session: DbSession):
+    """The part of the company target the admin assigns to one Team Leader."""
+    y, m = svc.parse_month(body.month)
+    row = await plan.save_tl_target(session, user, y, m, team_leader_id, _vals(body), body.notes)
+    await session.commit()
+    return {"id": str(row.id)}
 
 
 @router.put("/{target_id}", dependencies=[Writers])

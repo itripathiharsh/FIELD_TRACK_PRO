@@ -54,6 +54,7 @@ from app.models.payment import Payment, PaymentBrandAllocation
 from app.models.payment_invoice_allocation import PaymentInvoiceAllocation
 from app.models.user import Role, User
 from app.services import payment_tally
+from app.services import planning_service as planning
 from app.services.brand_scope import load_scope
 
 ZERO = Decimal("0.00")
@@ -105,7 +106,12 @@ class Actor:
         return self.kind in ("ADMIN", "ACCOUNTANT") or employee_id == self.employee_id or employee_id in self.team
 
     def can_write(self, employee_id: uuid.UUID) -> bool:
+        """Assign an FOS's target (monthly / weekly goal): ADMIN, or the FOS's Team Leader."""
         return self.kind == "ADMIN" or (self.kind == "TEAM_LEADER" and employee_id in self.team)
+
+    def can_plan_outlets(self, employee_id: uuid.UUID) -> bool:
+        """Split an FOS's target into outlet targets: the FOS himself (ADMIN may revise). Team Leader: read-only."""
+        return self.kind == "ADMIN" or (self.kind == "FOS" and employee_id == self.employee_id)
 
     def readable_ids(self) -> Optional[set]:
         """None = every employee."""
@@ -330,7 +336,8 @@ async def list_targets(session: AsyncSession, user: User, year: int, month: int,
     assigned = await _assignments(session, list(cust))
     locked = await _locked(session, year, month)
     rows = [_row(t, ach[t.id], names, cust, brands, assigned, locked) for t in targets]
-    return {"period": f"{year}-{month:02d}", "locked": locked, "can_edit": actor.kind in ("ADMIN", "TEAM_LEADER") and not locked,
+    return {"period": f"{year}-{month:02d}", "locked": locked, "can_edit": actor.kind in ("ADMIN", "FOS") and not locked
+            and (actor.kind == "ADMIN" or not planning.is_past(year, month)),
             "viewer": actor.kind, "rows": rows, "totals": _totals(rows)}
 
 
@@ -395,11 +402,10 @@ def _snap(t: MonthlyTarget) -> dict:
 async def _validate(session: AsyncSession, actor: Actor, year: int, month: int, employee_id: uuid.UUID,
                     customer_id: uuid.UUID, brand: Optional[str], values: dict) -> Optional[uuid.UUID]:
     month_bounds(year, month)
-    if await _locked(session, year, month):
-        raise BaseAPIException(status_code=409, detail="This month is closed (finalized): its targets are locked.",
-                               error_code="PERIOD_LOCKED")
-    if not actor.can_write(employee_id):
-        raise BaseAPIException(status_code=403, detail="Not allowed to set targets for this FOS.", error_code="FORBIDDEN")
+    if not actor.can_plan_outlets(employee_id):
+        raise BaseAPIException(status_code=403, error_code="FORBIDDEN",
+                               detail="Outlet targets are planned by the FOS himself (an admin may revise them).")
+    await planning.guard_period(session, actor, year, month)
     emp = (await session.execute(select(Employee, User.role).join(User, User.id == Employee.user_id)
                                  .where(Employee.id == employee_id))).first()
     if emp is None or emp[1] != Role.EMPLOYEE:
@@ -418,7 +424,7 @@ async def _validate(session: AsyncSession, actor: Actor, year: int, month: int, 
 async def save_target(session: AsyncSession, user: User, *, year: int, month: int, employee_id: uuid.UUID,
                       customer_id: uuid.UUID, brand: Optional[str] = None, sales_target=0, current_collection_target=0,
                       old_outstanding_collection_target=0, notes: Optional[str] = None,
-                      target_id: Optional[uuid.UUID] = None) -> MonthlyTarget:
+                      target_id: Optional[uuid.UUID] = None, check_cap: bool = True) -> MonthlyTarget:
     """Create (target_id None) or update one target. Re-assigning an outlet-month to another FOS is an update of the
     same row (it never creates a second target for the outlet)."""
     actor = await actor_for(session, user)
@@ -429,7 +435,7 @@ async def save_target(session: AsyncSession, user: User, *, year: int, month: in
         t = await session.get(MonthlyTarget, target_id)
         if t is None:
             raise BaseAPIException(status_code=404, detail="Target not found", error_code="NOT_FOUND")
-        if not actor.can_write(t.employee_id):
+        if not actor.can_plan_outlets(t.employee_id):
             raise BaseAPIException(status_code=403, detail="Not allowed", error_code="FORBIDDEN")
     else:
         t = (await session.execute(select(MonthlyTarget).where(
@@ -437,9 +443,12 @@ async def save_target(session: AsyncSession, user: User, *, year: int, month: in
             MonthlyTarget.customer_id == customer_id,
             MonthlyTarget.brand_id.is_(None) if brand_id is None else MonthlyTarget.brand_id == brand_id,
         ))).scalar_one_or_none()
-        if t is not None and not actor.can_write(t.employee_id):
-            raise BaseAPIException(status_code=409, detail="This outlet already has a target for the month, owned by "
-                                   "another FOS outside your team.", error_code="TARGET_EXISTS")
+        if t is not None and not actor.can_plan_outlets(t.employee_id):
+            raise BaseAPIException(status_code=409, detail="This outlet is already in another FOS's plan for the month "
+                                   "(an outlet is counted for one FOS only).", error_code="TARGET_EXISTS")
+    if check_cap:
+        await planning.check_outlet_target(session, year, month, employee_id, {k: _q(v) for k, v in vals.items()},
+                                           t.id if t is not None else None)
     before = _snap(t) if t is not None else None
     if t is None:
         t = MonthlyTarget(period_year=year, period_month=month, customer_id=customer_id, created_by=user.id)
@@ -462,10 +471,9 @@ async def delete_target(session: AsyncSession, user: User, target_id: uuid.UUID)
     t = await session.get(MonthlyTarget, target_id)
     if t is None:
         raise BaseAPIException(status_code=404, detail="Target not found", error_code="NOT_FOUND")
-    if await _locked(session, t.period_year, t.period_month):
-        raise BaseAPIException(status_code=409, detail="This month is closed: its targets are locked.", error_code="PERIOD_LOCKED")
-    if not actor.can_write(t.employee_id):
+    if not actor.can_plan_outlets(t.employee_id):
         raise BaseAPIException(status_code=403, detail="Not allowed", error_code="FORBIDDEN")
+    await planning.guard_period(session, actor, t.period_year, t.period_month)
     session.add(MonthlyTargetAudit(target_id=t.id, action="DELETE", actor_id=user.id, before=_snap(t)))
     await session.delete(t)
     await session.flush()
@@ -575,7 +583,8 @@ async def _goal_employees(session: AsyncSession, actor: Actor, employee_id: Opti
         q = select(Employee.id, Employee.full_name).where(Employee.id == employee_id)
     else:
         q = (select(Employee.id, Employee.full_name).join(User, User.id == Employee.user_id)
-             .where(User.role == Role.EMPLOYEE, User.is_active.is_(True)))
+             .where(User.role == Role.EMPLOYEE, User.is_active.is_(True),
+                    Employee.is_team_leader.is_(False)))     # a Team Leader holds a team target, not an FOS target
         allowed = actor.readable_ids()
         if allowed is not None:
             q = q.where(Employee.id.in_(list(allowed) or [uuid.UUID(int=0)]))
@@ -667,25 +676,31 @@ async def list_goals(session: AsyncSession, user: User, year: int, month: int,
 
 async def save_goal(session: AsyncSession, user: User, *, year: int, month: int, employee_id: uuid.UUID, week: int = 0,
                     sales_goal=0, current_collection_goal=0, old_outstanding_collection_goal=0,
-                    notes: Optional[str] = None) -> MonthlyGoal:
-    """Create / update the month (week 0) or week goal of one FOS. ADMIN, or the FOS's Team Leader."""
+                    notes: Optional[str] = None, check_cap: bool = True) -> MonthlyGoal:
+    """Create / update an FOS's target: the month (week 0) or a week. ADMIN, or the FOS's Team Leader.
+    Capped by the Team Leader's assigned target (company target for an FOS without a Team Leader); weeks by the month."""
     actor = await actor_for(session, user)
     month_bounds(year, month)
     if week not in {0, *(n for n, _, _ in weeks_of(year, month))}:
         raise BaseAPIException(status_code=422, detail="Invalid week for this month", error_code="INVALID_WEEK")
-    if await _locked(session, year, month):
-        raise BaseAPIException(status_code=409, detail="This month is closed (finalized): its goals are locked.",
-                               error_code="PERIOD_LOCKED")
     if not actor.can_write(employee_id):
         raise BaseAPIException(status_code=403, detail="Not allowed to set goals for this FOS.", error_code="FORBIDDEN")
+    await planning.guard_period(session, actor, year, month)
     emp = (await session.execute(select(Employee, User.role).join(User, User.id == Employee.user_id)
                                  .where(Employee.id == employee_id))).first()
     if emp is None or emp[1] != Role.EMPLOYEE:
         raise BaseAPIException(status_code=422, detail="Goals are set for field staff (FOS) only.", error_code="NOT_FOS")
+    if emp[0].is_team_leader:
+        raise BaseAPIException(status_code=422, error_code="TEAM_LEADER_TARGET",
+                               detail="A Team Leader's target is assigned as a team target, not as an FOS target.")
     for k, v in (("sales_goal", sales_goal), ("current_collection_goal", current_collection_goal),
                  ("old_outstanding_collection_goal", old_outstanding_collection_goal)):
         if Decimal(str(v or 0)) < 0:
             raise BaseAPIException(status_code=422, detail=f"{k} cannot be negative.", error_code="NEGATIVE_GOAL")
+    if check_cap:
+        await planning.check_fos_goal(session, actor, year, month, employee_id, week, {
+            "sales_target": _q(sales_goal), "current_collection_target": _q(current_collection_goal),
+            "old_outstanding_collection_target": _q(old_outstanding_collection_goal)})
     g = (await session.execute(select(MonthlyGoal).where(
         MonthlyGoal.period_year == year, MonthlyGoal.period_month == month,
         MonthlyGoal.employee_id == employee_id, MonthlyGoal.week == week))).scalar_one_or_none()

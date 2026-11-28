@@ -49,9 +49,6 @@ sealed class Screen(val route: String) {
     object RequirementForm : Screen("requirement_form/{visitId}") {
         fun createRoute(visitId: String) = "requirement_form/$visitId"
     }
-    object FormFill : Screen("form_fill/{visitId}/{formId}") {
-        fun createRoute(visitId: String, formId: String) = "form_fill/$visitId/$formId"
-    }
     object Notifications : Screen("notifications")
     object Signature : Screen("signature/{visitId}") {
         fun createRoute(visitId: String) = "signature/$visitId"
