@@ -112,7 +112,7 @@ async def test_migration_head_backfill_and_downgrade_guard():
                                                                                           "a7f1r5t10c4t", "c8e0g3p5d1x2", "d9h2k6s8f4z3",
                                                                                           # 3.3 / 3.4 / 3.5 additive heads
                                                                                           "e1k3m7p9q2a5", "f4r7c2m9k1a6", "g5b1r2a3t4t5",
-                                                                                          "g6c1o2m3p4a5", "g7t1a2r3g4e5")
+                                                                                          "g6c1o2m3p4a5", "g7t1a2r3g4e5", "g8g1o2a3l4s5")
         # The migration's 1:1 backfill gives every customer holding a Tally GUID its ledger (idempotent);
         # customers created later by the v1 sync get theirs lazily on the first v2 touch.
         await s.execute(text(mig.BACKFILL_LEDGERS_SQL))

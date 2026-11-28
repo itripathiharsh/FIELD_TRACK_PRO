@@ -58,6 +58,43 @@ async def target_summary(user: CurrentUser, session: DbSession, month: str = Que
     return await svc.summary(session, user, y, m, employee_id)
 
 
+class GoalIn(BaseModel):
+    month: str = Field(..., description="YYYY-MM")
+    employee_id: uuid.UUID
+    week: int = Field(default=0, ge=0, le=5, description="0 = the whole month; 1..5 = week of the month")
+    sales_goal: Decimal = Field(default=Decimal("0"), ge=0)
+    current_collection_goal: Decimal = Field(default=Decimal("0"), ge=0)
+    old_outstanding_collection_goal: Decimal = Field(default=Decimal("0"), ge=0)
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+class GoalBulkIn(BaseModel):
+    goals: list[GoalIn] = Field(..., max_length=500)
+
+
+@router.get("/goals", dependencies=[AnyRole])
+async def list_goals(user: CurrentUser, session: DbSession, month: str = Query(..., description="YYYY-MM"),
+                     employee_id: Optional[uuid.UUID] = Query(default=None)):
+    """Monthly and weekly goals per FOS with achievement, outlet-target plan and the gap to plan.
+    FOS = own; Team Leader = team; Admin / Accountant = every FOS (or one)."""
+    y, m = svc.parse_month(month)
+    return await svc.list_goals(session, user, y, m, employee_id)
+
+
+@router.post("/goals", dependencies=[Writers])
+async def save_goals(body: GoalBulkIn, user: CurrentUser, session: DbSession):
+    """Saves month (week 0) and week goals of one or more FOS in one transaction. ADMIN, or the FOS's Team Leader."""
+    saved = []
+    for g in body.goals:
+        y, m = svc.parse_month(g.month)
+        row = await svc.save_goal(session, user, year=y, month=m, employee_id=g.employee_id, week=g.week,
+                                  sales_goal=g.sales_goal, current_collection_goal=g.current_collection_goal,
+                                  old_outstanding_collection_goal=g.old_outstanding_collection_goal, notes=g.notes)
+        saved.append(str(row.id))
+    await session.commit()
+    return {"saved": len(saved), "ids": saved}
+
+
 @router.get("/suggest-outlets", dependencies=[AnyRole])
 async def suggest_outlets(user: CurrentUser, session: DbSession, employee_id: uuid.UUID,
                           month: str = Query(..., description="YYYY-MM")):

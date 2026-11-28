@@ -71,6 +71,7 @@ from app.models.security_audit import SecurityAuditLog
 from app.models.brand_attribution import TallyBrandRule, BrandAttributionAudit
 from app.models.tally_company import TallyCompany
 from app.models.monthly_target import MonthlyTarget, MonthlyTargetAudit
+from app.models.monthly_goal import MonthlyGoal
 
 
 
@@ -168,6 +169,7 @@ __all__ = [
     "TallyCompany",
     "MonthlyTarget",
     "MonthlyTargetAudit",
+    "MonthlyGoal",
     "AlertSeverity",
     "AlertStatus",
 ]
