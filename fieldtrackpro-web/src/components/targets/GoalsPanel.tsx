@@ -213,23 +213,24 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
         </>
       ) : (
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Goal period" data-testid="goal-period">
-            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">Set goals for</span>
-            {[{ v: 0, label: 'Whole month' }, ...(data?.weeks || []).map((w) => ({
-              v: w.week, label: `Week ${w.week} (${formatCalendarDate(w.start).slice(0, 5)}–${formatCalendarDate(w.end).slice(0, 5)})`,
-            }))].map((o) => (
-              <button
-                key={o.v}
-                type="button"
-                aria-pressed={period === o.v}
-                onClick={() => setPeriod(o.v)}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-                  period === o.v ? 'border-primary bg-primary text-on-primary' : 'border-outline-variant bg-surface text-on-surface-variant hover:bg-surface-container'
-                }`}
-              >
-                {o.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2" data-testid="goal-period">
+            <label htmlFor="goal-period-select" className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+              Set goals for
+            </label>
+            <select
+              id="goal-period-select"
+              aria-label="Goal period"
+              className="h-9 min-w-[14rem] rounded-lg border border-outline-variant bg-surface px-2.5 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary-container"
+              value={period}
+              onChange={(e) => setPeriod(Number(e.target.value))}
+            >
+              <option value={0}>Whole month</option>
+              {(data?.weeks || []).map((w) => (
+                <option key={w.week} value={w.week}>
+                  Week {w.week} ({formatCalendarDate(w.start).slice(0, 5)} – {formatCalendarDate(w.end).slice(0, 5)})
+                </option>
+              ))}
+            </select>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs" data-testid="goal-team-table">

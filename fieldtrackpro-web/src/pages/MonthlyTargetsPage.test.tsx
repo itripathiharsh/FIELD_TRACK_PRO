@@ -100,7 +100,7 @@ describe('MonthlyTargetsPage (3.5)', () => {
     renderWithProviders(<MonthlyTargetsPage />, { route: '/targets?month=2026-11' });
     const team = await screen.findByTestId('goal-team-table');
     await waitFor(() => expect(within(team).getByText('Rahul Sharma')).toBeInTheDocument());
-    fireEvent.click(within(screen.getByTestId('goal-period')).getByRole('button', { name: /week 1/i }));
+    fireEvent.change(screen.getByLabelText('Goal period'), { target: { value: '1' } });
     const wk = within(team).getByLabelText(/sales_goal week 1/) as HTMLInputElement;
     fireEvent.change(wk, { target: { value: '250000' } });
     fireEvent.click(within(screen.getByTestId('goals-panel')).getByRole('button', { name: /save goals/i }));
