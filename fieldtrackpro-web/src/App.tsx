@@ -66,7 +66,7 @@ function ProtectedApp() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/employees" element={<AdminRoute><EmployeesPage /></AdminRoute>} />
           <Route path="/daily-logs" element={<AdminRoute><EmployeeDailyLogsPage /></AdminRoute>} />
-          <Route path="/employee-daily-logs" element={<AdminRoute><EmployeeDailyLogsPage /></AdminRoute>} />
+          <Route path="/employee-daily-logs" element={<Navigate to="/daily-logs" replace />} />
           <Route path="/territories" element={<AdminRoute><TerritoriesPage /></AdminRoute>} />
           <Route path="/territories/:id" element={<AdminRoute><TerritoryDetailPage /></AdminRoute>} />
           <Route path="/customers" element={<AdminRoute><CustomersPage /></AdminRoute>} />

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -20,6 +20,11 @@ import {
   Link2,
   UserCheck,
   Activity,
+  ChevronDown,
+  MapPinned,
+  Target,
+  AlertTriangle,
+  DollarSign,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { canViewAdmin, isAccountant, isAdmin, resolveRole } from '../../utils/roles';
@@ -31,38 +36,93 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => {
   const { user, logout } = useAuth();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   // Admin pages are visible to administrators and the accountant (the accountant mostly reads).
   const userIsAdmin = canViewAdmin(user);
   const visitPlanningPath = userIsAdmin ? '/admin/visit-planning' : '/visit-planning';
 
-  const navItems = [
-    { name: 'Dashboard',            path: '/',          icon: LayoutDashboard, roles: ['ADMIN', 'EMPLOYEE'] },
-    { name: 'Visit Planning',       path: visitPlanningPath, icon: CalendarDays, roles: ['ADMIN', 'EMPLOYEE'] },
-    { name: 'Employees',            path: '/employees', icon: Users,           roles: ['ADMIN'] },
-    { name: 'Employee Daily Logs',  path: '/daily-logs',icon: CalendarClock,   roles: ['ADMIN'] },
-    { name: 'Territories',          path: '/territories', icon: Globe2,        roles: ['ADMIN'] },
-    { name: 'Customers',            path: '/customers', icon: Building2,       roles: ['ADMIN'] },
-    { name: 'Outlet Verification',  path: '/customers/outlet-verification', icon: Camera, roles: ['ADMIN'] },
-    { name: 'Outlet Mapping',       path: '/customers/outlet-mapping', icon: Link2, roles: ['ADMIN'] },
-    { name: 'FOS Assignments',      path: '/customers/fos-assignments', icon: UserCheck, roles: ['ADMIN'] },
-    { name: 'Visits',               path: '/visits',    icon: CalendarCheck,   roles: ['ADMIN', 'EMPLOYEE'] },
-    { name: 'Ad-hoc Review',        path: '/visits/adhoc-review', icon: SearchCheck, roles: ['ADMIN'] },
-    { name: 'Map',                  path: '/map',       icon: Globe2,          roles: ['ADMIN'] },
-    { name: 'Customer Requirements',path: '/requirements', icon: ClipboardList, roles: ['ADMIN'] },
-    { name: 'Requirement Forms',    path: '/forms',     icon: FileText,        roles: ['ADMIN'] },
-    { name: 'Payment Collections',  path: '/payments',  icon: Wallet,          roles: ['ADMIN'] },
-    { name: 'Reports & Collections',path: '/reports',   icon: BarChart3,       roles: ['ADMIN'] },
-    { name: 'System Health',        path: '/system-health', icon: Activity,    roles: ['ADMIN'], strictAdmin: true },
+  // Release 3.5: the same pages and permissions, grouped by what people do (no page removed, no route changed).
+  // `tab` items open a Reports tab directly; they are active only on that tab.
+  type NavItem = { name: string; path: string; icon: React.ElementType; roles: string[]; strictAdmin?: boolean; tab?: string };
+  const navGroups: { id: string; title: string; items: NavItem[] }[] = [
+    { id: 'home', title: '', items: [
+      { name: 'Dashboard',            path: '/',          icon: LayoutDashboard, roles: ['ADMIN', 'EMPLOYEE'] },
+    ] },
+    { id: 'field', title: 'Field Operations', items: [
+      { name: 'Visits',               path: '/visits',    icon: CalendarCheck,   roles: ['ADMIN', 'EMPLOYEE'] },
+      { name: 'FOS Day View',         path: '/fos-day',   icon: MapPinned,       roles: ['ADMIN', 'EMPLOYEE'] },
+      { name: 'Employee Daily Logs',  path: '/daily-logs',icon: CalendarClock,   roles: ['ADMIN'] },
+      { name: 'Visit Planning',       path: visitPlanningPath, icon: CalendarDays, roles: ['ADMIN', 'EMPLOYEE'] },
+      { name: 'Ad-hoc Review',        path: '/visits/adhoc-review', icon: SearchCheck, roles: ['ADMIN'] },
+      { name: 'Map',                  path: '/map',       icon: Globe2,          roles: ['ADMIN'] },
+    ] },
+    { id: 'sales', title: 'Sales & Collections', items: [
+      { name: 'Monthly Targets',      path: '/targets',   icon: Target,          roles: ['ADMIN', 'EMPLOYEE'] },
+      { name: 'Payment Collections',  path: '/payments',  icon: Wallet,          roles: ['ADMIN'] },
+      { name: 'Collections Workbench',path: '/reports',   icon: DollarSign,      roles: ['ADMIN'], tab: 'collections_workbench' },
+      { name: 'Outstanding & Ageing', path: '/reports',   icon: AlertTriangle,   roles: ['ADMIN'], tab: 'outstanding' },
+    ] },
+    { id: 'outlets', title: 'Outlets', items: [
+      { name: 'Customers',            path: '/customers', icon: Building2,       roles: ['ADMIN'] },
+      { name: 'Outlet Verification',  path: '/customers/outlet-verification', icon: Camera, roles: ['ADMIN'] },
+      { name: 'Outlet Mapping',       path: '/customers/outlet-mapping', icon: Link2, roles: ['ADMIN'] },
+      { name: 'FOS Assignments',      path: '/customers/fos-assignments', icon: UserCheck, roles: ['ADMIN'] },
+      { name: 'Customer Requirements',path: '/requirements', icon: ClipboardList, roles: ['ADMIN'] },
+    ] },
+    { id: 'team', title: 'Team', items: [
+      { name: 'Employees',            path: '/employees', icon: Users,           roles: ['ADMIN'] },
+      { name: 'Territories',          path: '/territories', icon: Globe2,        roles: ['ADMIN'] },
+    ] },
+    { id: 'reports', title: 'Reports & Analytics', items: [
+      { name: 'Reports & Collections',path: '/reports',   icon: BarChart3,       roles: ['ADMIN'] },
+    ] },
+    { id: 'admin', title: 'Administration', items: [
+      { name: 'Requirement Forms',    path: '/forms',     icon: FileText,        roles: ['ADMIN'] },
+      { name: 'System Health',        path: '/system-health', icon: Activity,    roles: ['ADMIN'], strictAdmin: true },
+    ] },
   ];
 
-  const visibleNavItems = navItems.filter((item) => {
+  const allowed = (item: NavItem) => {
     // Least privilege: no/unknown role sees nothing beyond the EMPLOYEE set. A Super Admin sees
     // everything an Admin sees (nav items are declared per ADMIN/EMPLOYEE tier).
     const tier = userIsAdmin ? 'ADMIN' : resolveRole(user?.role);
-    if ((item as { strictAdmin?: boolean }).strictAdmin && !isAdmin(user)) return false;
+    if (item.strictAdmin && !isAdmin(user)) return false;
     return item.roles.includes(tier);
+  };
+  const visibleGroups = navGroups.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
+
+  const COLLAPSE_KEY = 'fieldtrack_nav_collapsed';
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}');
+    } catch {
+      return {};
+    }
   });
+  const toggleGroup = (id: string) =>
+    setCollapsed((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try {
+        localStorage.setItem(COLLAPSE_KEY, JSON.stringify(next));
+      } catch {
+        /* storage unavailable: the choice lasts for this page only */
+      }
+      return next;
+    });
+  const currentTab = new URLSearchParams(search).get('tab');
+  const itemActive = (item: NavItem, isActive: boolean) => {
+    if (item.path === '/reports') {
+      const onReports = pathname === '/reports';
+      if (item.tab) return onReports && currentTab === item.tab;
+      return onReports && currentTab !== 'collections_workbench' && currentTab !== 'outstanding';
+    }
+    return (
+      isActive &&
+      !(item.path === '/visits' && pathname.startsWith('/visits/adhoc-review')) &&
+      !(item.path === '/customers' &&
+        (pathname.startsWith('/customers/outlet-verification') || pathname.startsWith('/customers/outlet-mapping') || pathname.startsWith('/customers/fos-assignments')))
+    );
+  };
 
   return (
     <>
@@ -93,26 +153,39 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
         </div>
 
         {/* Navigation Menu */}
-        <nav className="flex-1 flex flex-col gap-space-1 overflow-y-auto font-nav-link text-nav-link">
-          {visibleNavItems.map((item) => (
-            <NavLink
-              key={item.path}
-              to={item.path}
-              onClick={onClose}
-              className={({ isActive }) =>
-                `flex items-center gap-space-3 px-space-3 py-space-2 rounded-lg transition-colors ${
-                  isActive &&
-                  !(item.path === '/visits' && pathname.startsWith('/visits/adhoc-review')) &&
-                  !(item.path === '/customers' &&
-                    (pathname.startsWith('/customers/outlet-verification') || pathname.startsWith('/customers/outlet-mapping') || pathname.startsWith('/customers/fos-assignments')))
-                    ? 'bg-primary-container text-secondary-container font-headline-sm border-r-4 border-secondary-container opacity-95 shadow-xs'
-                    : 'text-on-surface-variant hover:bg-surface-container'
-                }`
-              }
-            >
-              <item.icon className="w-4 h-4 shrink-0" />
-              <span>{item.name}</span>
-            </NavLink>
+        <nav className="flex-1 flex flex-col gap-space-1 overflow-y-auto font-nav-link text-nav-link" aria-label="Main navigation">
+          {visibleGroups.map((g) => (
+            <div key={g.id} className="flex flex-col gap-0.5" data-testid={`nav-group-${g.id}`}>
+              {g.title && (
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(g.id)}
+                  aria-expanded={!collapsed[g.id]}
+                  className="mt-space-2 flex items-center justify-between px-space-3 py-1 text-[10px] font-bold uppercase tracking-wider text-on-surface-variant/80 hover:text-on-surface"
+                >
+                  <span>{g.title}</span>
+                  <ChevronDown className={`w-3 h-3 transition-transform ${collapsed[g.id] ? '-rotate-90' : ''}`} />
+                </button>
+              )}
+              {!collapsed[g.id] && g.items.map((item) => (
+                <NavLink
+                  key={`${item.path}${item.tab ?? ''}`}
+                  to={item.tab ? `${item.path}?tab=${item.tab}` : item.path}
+                  onClick={onClose}
+                  end={item.path === '/'}
+                  className={({ isActive }) =>
+                    `flex items-center gap-space-3 px-space-3 py-space-2 rounded-lg transition-colors ${
+                      itemActive(item, isActive)
+                        ? 'bg-primary-container text-secondary-container font-headline-sm border-r-4 border-secondary-container opacity-95 shadow-xs'
+                        : 'text-on-surface-variant hover:bg-surface-container'
+                    }`
+                  }
+                >
+                  <item.icon className="w-4 h-4 shrink-0" />
+                  <span>{item.name}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
 

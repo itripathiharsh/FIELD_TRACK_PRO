@@ -114,6 +114,11 @@ export const ReportsPage: React.FC = () => {
 
   // Navigation State
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
+  // 3.5: the grouped sidebar links straight to a tab (?tab=outstanding ...): follow it while the page is open.
+  useEffect(() => {
+    if (initialTab !== activeTab) setActiveTab(initialTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawTab]);
   const [biSubTab, setBiSubTab] = useState<'brand' | 'zone' | 'area' | 'fos' | 'raw'>('brand');
   const [visitSubView, setVisitSubView] = useState<VisitSubView>('register');
   const tabId: ReportTabId = activeTab === 'business_bi' ? 'financial_bi' : activeTab;
