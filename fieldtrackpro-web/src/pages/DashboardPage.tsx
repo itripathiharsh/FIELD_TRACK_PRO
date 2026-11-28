@@ -55,7 +55,7 @@ import {
 } from '../types';
 import { generatePDFContent } from '../utils/pdf-report';
 import { formatMoney as formatCurrency } from '../utils/money';
-import { formatIstDate, formatIstDateTime } from '../utils/ist';
+import { formatIstDate, formatIstDateTime, istToday } from '../utils/ist';
 import { MultiSelectFilter } from '../components/filters/MultiSelectFilter';
 import { BrandScopeToggle } from '../components/filters/BrandScopeToggle';
 import { joinMulti, splitMulti } from '../utils/multiValue';
@@ -115,7 +115,7 @@ export const DashboardPage: React.FC = () => {
   const [exceptions, setExceptions] = useState<FieldException[]>([]);
   const [tallyStatus, setTallyStatus] = useState<TallyIntegrationStatus | null>(null);
 
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayStr = useMemo(() => istToday(), []); // 3.5: India calendar day, not UTC
   const [selectedWorkDate, setSelectedWorkDate] = useState<string>(todayStr);
 
   // Drilldown Modal State

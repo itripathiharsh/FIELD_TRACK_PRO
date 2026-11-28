@@ -1572,6 +1572,18 @@ export class ApiClient {
     return this.request<Visit[]>(`/api/v1/visits${query}`);
   }
 
+  /** 3.5: every outlet one FOS visited on one IST day (admin: any FOS). */
+  async getEmployeeDayVisits(employeeId: string, workDate?: string): Promise<import('../types').EmployeeDayVisits> {
+    const q = workDate ? `?work_date=${encodeURIComponent(workDate)}` : '';
+    return this.request(`/api/v1/workday/employees/${employeeId}/visits${q}`);
+  }
+
+  /** 3.5: the signed-in FOS's own day. */
+  async getMyDayVisits(workDate?: string): Promise<import('../types').EmployeeDayVisits> {
+    const q = workDate ? `?work_date=${encodeURIComponent(workDate)}` : '';
+    return this.request(`/api/v1/workday/me/visits${q}`);
+  }
+
   async getVisitsPaginated(params?: {
     status?: VisitStatus | VisitStatus[];
     visit_type?: VisitType;

@@ -63,3 +63,22 @@ export const formatMonthLabel = (month: string): string => {
   ];
   return `${names[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
 };
+
+/**
+ * 3.5: an India (IST) calendar day as an exact instant range for API filters. `2026-11-20` -> from
+ * `2026-11-20T00:00:00+05:30` to `2026-11-20T23:59:59.999+05:30`. (UTC midnight bounds put visits made between
+ * 00:00 and 05:30 IST on the previous day.)
+ */
+export const istDayStartIso = (ymd: string): string => `${ymd}T00:00:00+05:30`;
+export const istDayEndIso = (ymd: string): string => `${ymd}T23:59:59.999+05:30`;
+
+/** Today's IST calendar date as YYYY-MM-DD (the browser's own timezone is ignored). */
+export const istToday = (): string =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: IST_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+/** YYYY-MM-DD shifted by whole days (calendar arithmetic, no timezone involved). */
+export const shiftYmd = (ymd: string, days: number): string => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+};

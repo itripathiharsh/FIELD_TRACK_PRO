@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { istToday } from '../utils/ist';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -85,7 +86,7 @@ export const EmployeeDetailPage: React.FC = () => {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
   // Workday & Daily Field Session state
-  const [selectedWorkDate, setSelectedWorkDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [selectedWorkDate, setSelectedWorkDate] = useState<string>(istToday());
   const [workdayData, setWorkdayData] = useState<EmployeeWorkdayResponse | null>(null);
   const [isWorkdayLoading, setIsWorkdayLoading] = useState<boolean>(false);
 
@@ -352,7 +353,7 @@ export const EmployeeDetailPage: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setSelectedWorkDate(new Date().toISOString().slice(0, 10))}
+              onClick={() => setSelectedWorkDate(istToday())}
             >
               Today
             </Button>

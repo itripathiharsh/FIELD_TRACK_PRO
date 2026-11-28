@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { istToday } from '../../utils/ist';
 import { Plus } from 'lucide-react';
 import { Modal } from './Modal';
 import { Button } from './Button';
@@ -28,7 +29,7 @@ interface CollectPaymentModalProps {
 }
 
 function todayIso(): string {
-  return new Date().toISOString().split('T')[0];
+  return istToday(); // 3.5: the collection day is the India calendar day (UTC was yesterday before 05:30 IST)
 }
 
 

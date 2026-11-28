@@ -1,3 +1,4 @@
+import { istDayEndIso, istDayStartIso } from '../utils/ist';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -173,8 +174,10 @@ export const VisitsPage: React.FC = () => {
         employee_id: urlEmployeeId || undefined,
         territory_id: urlTerritoryId || undefined,
         area_id: urlAreaId || undefined,
-        from_date: urlFromDate ? `${urlFromDate}T00:00:00Z` : undefined,
-        to_date: urlToDate ? `${urlToDate}T23:59:59Z` : undefined,
+        // 3.5: the picked dates are India (IST) calendar days. Sending UTC midnight put visits made between
+        // 00:00 and 05:30 IST on the previous day.
+        from_date: urlFromDate ? istDayStartIso(urlFromDate) : undefined,
+        to_date: urlToDate ? istDayEndIso(urlToDate) : undefined,
         sort_order: urlSortOrder,
         skip,
         limit: urlPageSize,
@@ -715,6 +718,9 @@ export const VisitsPage: React.FC = () => {
                   <th className="px-space-4 py-space-3 font-label-md text-xs text-on-surface uppercase tracking-wider font-bold">
                     Check-In
                   </th>
+                  <th className="px-space-4 py-space-3 font-label-md text-xs text-on-surface uppercase tracking-wider font-bold">
+                    Check-Out
+                  </th>
                   <th className="px-space-4 py-space-3 font-label-md text-xs text-on-surface uppercase tracking-wider font-bold text-right">
                     Action
                   </th>
@@ -804,6 +810,20 @@ export const VisitsPage: React.FC = () => {
                           <span>
                             {visit.check_in_at
                               ? new Date(visit.check_in_at).toLocaleString()
+                              : '—'}
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* Check-Out (3.5) */}
+                      <td className="px-space-4 py-space-3.5" data-testid={`visit-checkout-${visit.id}`}>
+                        <div className="font-caption text-xs text-on-surface-variant flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-outline shrink-0" />
+                          <span>
+                            {visit.check_out_at
+                              ? new Date(visit.check_out_at).toLocaleString()
+                              : visit.check_in_at
+                              ? 'Not checked out'
                               : '—'}
                           </span>
                         </div>

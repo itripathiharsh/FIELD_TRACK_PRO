@@ -2349,3 +2349,38 @@ export interface BrandReattributionRun {
   reverted: number;
   actor_id?: string | null;
 }
+
+// ---- Release 3.5: FOS Day View ----
+export interface EmployeeDayVisitRow {
+  visit_id: string;
+  customer_id: string;
+  outlet_name: string;
+  outlet_code?: string | null;
+  outlet_address?: string | null;
+  area_name?: string | null;
+  zone_name?: string | null;
+  visit_type: string;
+  status: string;
+  completed: boolean;
+  scheduled_at?: string | null;
+  check_in_at?: string | null;
+  check_out_at?: string | null;
+  duration_minutes?: number | null;
+  check_in_confidence?: string | null;
+  check_out_gps_status?: string | null;
+  check_out_source?: string | null;
+}
+
+export interface EmployeeDayVisits {
+  employee_id: string;
+  employee_name?: string | null;
+  employee_code?: string | null;
+  work_date: string;
+  timezone: string;
+  session?: { start_time?: string | null; end_time?: string | null; status?: string } | null;
+  summary: Record<string, unknown>;
+  visits: EmployeeDayVisitRow[];
+  completed_count: number;
+  open_count: number;
+  outlets_visited: number;
+}

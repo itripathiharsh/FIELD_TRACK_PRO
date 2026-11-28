@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { istToday, shiftYmd } from '../utils/ist';
 import { useNavigate } from 'react-router-dom';
 import {
   Users,
@@ -22,7 +23,7 @@ import { formatMoney as formatCurrency } from '../utils/money';
 export const EmployeeDailyLogsPage: React.FC = () => {
   const navigate = useNavigate();
 
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayStr = useMemo(() => istToday(), []); // 3.5: India calendar day, not UTC
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
 
   const [overview, setOverview] = useState<TodayFieldActivityOverview | null>(null);
@@ -197,13 +198,11 @@ export const EmployeeDailyLogsPage: React.FC = () => {
             </button>
             <button
               onClick={() => {
-                const d = new Date();
-                d.setDate(d.getDate() - 1);
-                setSelectedDate(d.toISOString().slice(0, 10));
+                setSelectedDate(shiftYmd(todayStr, -1));
               }}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
                 selectedDate !== todayStr &&
-                selectedDate === new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+                selectedDate === shiftYmd(todayStr, -1)
                   ? 'bg-primary text-on-primary shadow-xs'
                   : 'text-on-surface hover:bg-surface-container'
               }`}
@@ -549,7 +548,15 @@ export const EmployeeDailyLogsPage: React.FC = () => {
                       </td>
 
                       {/* Actions */}
-                      <td className="px-4 py-3.5 text-right">
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <button
+                          onClick={() => navigate(`/fos-day?fos=${s.employee_id}&date=${selectedDate}`)}
+                          className="mr-1.5 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-on-primary bg-primary hover:opacity-90 rounded-lg transition-colors cursor-pointer"
+                          data-testid={`daily-log-view-day-${s.employee_id}`}
+                        >
+                          <span>Outlets visited</span>
+                          <ChevronRight className="w-3 h-3" />
+                        </button>
                         <button
                           onClick={() => navigate(`/employees/${s.employee_id}`)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-primary bg-primary-container/40 hover:bg-primary-container rounded-lg transition-colors cursor-pointer"
