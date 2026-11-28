@@ -87,6 +87,9 @@ class BusinessBIDashboard(BaseModel):
     ageing_bucket: Optional[str] = None
     # Plain-language rule used to place money in an ageing bucket.
     ageing_basis: Optional[str] = None
+    # 3.5: "active" = only active master brands + unattributed money; "all" = discontinued brands included.
+    brand_scope: str = "active"
+    hidden_brands: list[str] = []
 
 
 class MonthlyPeriodRead(BaseModel):
@@ -112,6 +115,11 @@ class MonthlyPeriodRead(BaseModel):
     reopen_reason: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+    # 3.5: live sales / collection of the month in the requested brand scope (active brands + unattributed by
+    # default). total_sales / total_collection stay the stored month-close figures (all brands).
+    brand_scope: str = "all"
+    scope_sales: Optional[Decimal] = None
+    scope_collection: Optional[Decimal] = None
 
     model_config = ConfigDict(from_attributes=True)
 

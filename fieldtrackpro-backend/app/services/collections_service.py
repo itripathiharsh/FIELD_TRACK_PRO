@@ -88,6 +88,7 @@ async def get_collections_overview(
     today: date | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
+    include_inactive_brands: bool = False,
 ) -> CollectionsOverviewResponse:
     """
     ``limit=None`` returns every matching outlet (used by the Excel/PDF exports).
@@ -191,6 +192,28 @@ async def get_collections_overview(
     # summary makes - so the two screens can never disagree.
     positions = await account_position.load_outlet_positions(session, customer_ids, today)
 
+    # 3.5 active-brand scope (services/brand_scope.py): an outlet's figures are the sum of its ACTIVE-brand and
+    # unbranded rows only; an outlet holding nothing but discontinued brands is not listed. The full position is
+    # used unchanged when discontinued brands are included.
+    from app.services.brand_scope import load_scope
+    scope = await load_scope(session, include_inactive_brands)
+    scoped_pos: dict[uuid.UUID, object] = {}
+    scoped_paid: dict[uuid.UUID, Decimal] = {}
+    hidden_outlets: set[uuid.UUID] = set()
+    def _has_money(p) -> bool:
+        return any(v for v in (p.outstanding, p.invoiced, p.paid_in_tally, p.opening_balance, p.adjustments,
+                               p.verified_awaiting_tally, p.advance_credit))
+
+    for cid, det in positions.items():
+        kept = [b for b in det.brands if scope.allows(b.brand)]
+        if len(kept) == len(det.brands):
+            scoped_pos[cid], scoped_paid[cid] = det.outlet, det.posted_payments_total
+        elif not any(_has_money(b.position) for b in kept):
+            hidden_outlets.add(cid)  # only discontinued-brand money (an empty unbranded row does not count)
+        else:
+            p = sum_positions(b.position for b in kept)
+            scoped_pos[cid], scoped_paid[cid] = p, p.paid_in_tally
+
     # Legacy invoice-only MIS tiles (bucket_0_15 ... current_amount) and the
     # "most recent payment" cell still need per-invoice / per-payment rows.
     invoices = (await session.execute(
@@ -201,6 +224,14 @@ async def get_collections_overview(
     payments = (await session.execute(
         select(Payment).where(Payment.customer_id.in_(customer_ids), live_payment_clause(Payment))
     )).scalars().all()
+    if not scope.include_inactive:
+        from app.models.payment import PaymentBrandAllocation
+        alloc: dict[uuid.UUID, list[str]] = defaultdict(list)
+        for pid, b in (await session.execute(select(PaymentBrandAllocation.payment_id, PaymentBrandAllocation.brand)
+                                             .where(PaymentBrandAllocation.payment_id.in_([p.id for p in payments])))).all():
+            alloc[pid].append(b)
+        invoices = [i for i in invoices if scope.allows(i.brand)]
+        payments = [p for p in payments if not alloc.get(p.id) or any(scope.allows(b) for b in alloc[p.id])]
     jobs = await payment_tally.load_jobs(session, [p.id for p in payments])
     verified_payments = [
         p for p in payments
@@ -239,11 +270,13 @@ async def get_collections_overview(
     current_amount_by_customer: dict[uuid.UUID, Decimal] = {}
 
     for c in customer_rows:
+        if c.id in hidden_outlets:
+            continue
         cust_invoices = invoices_by_customer.get(c.id, [])
         cust_verified_payments = verified_payments_by_customer.get(c.id, [])
 
         detail = positions[c.id]
-        pos = detail.outlet
+        pos = scoped_pos[c.id]
 
         agings = [
             compute_invoice_aging(
@@ -307,7 +340,7 @@ async def get_collections_overview(
             area_name=c.area_name,
             assigned_employees=assigned_employees,
             total_invoiced=pos.invoiced,
-            total_paid=detail.posted_payments_total,
+            total_paid=scoped_paid[c.id],
             verified_awaiting_tally_amount=pos.verified_awaiting_tally,
             total_outstanding=pos.outstanding,
             overdue_amount=pos.overdue,
@@ -346,11 +379,11 @@ async def get_collections_overview(
             bucket_totals[field] += bucket_amounts_by_customer.get(cid, {}).get(bucket, ZERO)
     current_total = sum((current_amount_by_customer.get(cid, ZERO) for cid in filtered_ids), ZERO)
 
-    grand = sum_positions(positions[cid].outlet for cid in filtered_ids)
+    grand = sum_positions(scoped_pos[cid] for cid in filtered_ids)
     totals = CollectionsOverviewTotals(
         total_outlets=len(rows),
         total_invoiced=grand.invoiced,
-        total_paid=sum((positions[cid].posted_payments_total for cid in filtered_ids), ZERO),
+        total_paid=sum((scoped_paid[cid] for cid in filtered_ids), ZERO),
         verified_awaiting_tally_amount=grand.verified_awaiting_tally,
         total_outstanding=grand.outstanding,
         overdue_amount=grand.overdue,

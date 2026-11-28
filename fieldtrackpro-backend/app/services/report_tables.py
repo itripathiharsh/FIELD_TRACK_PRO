@@ -45,6 +45,7 @@ async def describe_filters(
     status: Optional[str] = None,
     query: Optional[str] = None,
     location_status: Optional[str] = None,
+    include_inactive_brands: bool = False,
 ) -> tuple[list[tuple[str, str]], bool]:
     """Return ([(label, value)], any_filter_set) for the filters listed in ``include`` (in order)."""
     out: list[tuple[str, str]] = []
@@ -82,6 +83,9 @@ async def describe_filters(
             set_ = bool(brands)
             out.append(("Brand", ", ".join(brands) if set_ else "All brands"))
             filtered |= set_
+            # 3.5: every export states which brands it covers (active only, or including discontinued).
+            from app.services.brand_scope import load_scope
+            out.append(("Brand scope", (await load_scope(session, include_inactive_brands)).describe()))
         elif key == "zone":
             nm = await name_of(Territory, zone_id, Territory.name)
             out.append(("Zone", (nm or str(zone_id)) if zone_id else "All zones"))
@@ -328,12 +332,15 @@ def build_periods_table(periods, filters) -> ReportTable:
     # Market OS / >90d are month-end balances: never totalled across months.
     cols = [
         Col("Period", weight=1.6), Col("Status", weight=1.0), Col("Snapshots", "int", total=True),
-        Col("Outlets", "int"), _money("Sales (INR)"), _money("Collection (INR)"), Col("Market OS (INR)", "money"),
-        Col(">90d (INR)", "money"), Col("Finalized On", "date"),
+        Col("Outlets", "int"), _money("Sales in scope (INR)"), _money("Collection in scope (INR)"),
+        _money("Sales - month close, all brands (INR)"), _money("Collection - month close, all brands (INR)"),
+        Col("Market OS (INR)", "money"), Col(">90d (INR)", "money"), Col("Finalized On", "date"),
     ]
     rows = [
-        [p.period_name, p.status, p.snapshot_count, p.total_outlets, p.total_sales, p.total_collection,
-         p.total_market_os, p.total_overdue_gt_90, p.finalized_at]
+        [p.period_name, p.status, p.snapshot_count, p.total_outlets,
+         getattr(p, "scope_sales", None) if getattr(p, "scope_sales", None) is not None else p.total_sales,
+         getattr(p, "scope_collection", None) if getattr(p, "scope_collection", None) is not None else p.total_collection,
+         p.total_sales, p.total_collection, p.total_market_os, p.total_overdue_gt_90, p.finalized_at]
         for p in periods
     ]
     return ReportTable(

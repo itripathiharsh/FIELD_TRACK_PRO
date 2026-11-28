@@ -155,9 +155,12 @@ async def get_account_summary(
         await invoice_service.to_invoice_read(inv, session) for inv in invoices
     ]
 
+    from app.services.brand_scope import load_scope
+    _scope = await load_scope(session, False)
     brand_summary: list[BrandSummary] = [
         BrandSummary(
             brand=b.brand,
+            brand_active=_scope.allows(b.brand),
             total_invoiced=b.position.invoiced,
             total_paid=b.position.paid_in_tally,
             verified_awaiting_tally_amount=b.position.verified_awaiting_tally,

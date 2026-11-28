@@ -35,6 +35,7 @@ async def get_dashboard_summary(
     employee_id: Any = None,
     ageing_bucket: Optional[str] = None,
     month: Any = None,
+    include_inactive_brands: bool = False,
 ) -> DashboardSummaryResponse:
     """
     Unified Dashboard aggregation sharing one source of truth with ReportService (collect_bi_entries).
@@ -46,7 +47,13 @@ async def get_dashboard_summary(
     """
     from app.services.report_service import _brand_aliases, _wants_unattributed
 
-    brands = as_list(brand)
+    from app.services.brand_scope import effective_brand_filter, load_scope
+
+    requested_brands = as_list(brand)
+    # 3.5: the active-brand scope is one more brand filter (services/brand_scope.py): every widget below - BI,
+    # collections, outlet counts - uses it, so a hidden brand cannot reappear in any card.
+    scope = await load_scope(session, include_inactive_brands)
+    brands = as_list(await effective_brand_filter(session, brand, include_inactive_brands))
     months = as_list(month)
     emp_ids = as_uuid_list(employee_id)
     # None = Current Live Data; one or several months / financial years otherwise.
@@ -63,6 +70,7 @@ async def get_dashboard_summary(
         employee_id=emp_ids,
         month=",".join(months) if months else None,
         ageing_bucket=ageing_bucket,
+        include_inactive_brands=include_inactive_brands,
     )
     cust_scope = list(bucket_customers) if bucket_customers is not None else None
     no_match = cust_scope is not None and not cust_scope  # ageing bucket selected, nothing in it
@@ -320,7 +328,9 @@ async def get_dashboard_summary(
         data_source=bi_data.data_source,
         data_source_note=bi_data.data_source_note,
         as_of_date=bi_data.as_of_date,
-        applied_brands=brands or [],
+        applied_brands=requested_brands or [],
+        brand_scope="all" if scope.include_inactive else "active",
+        hidden_brands=[] if scope.include_inactive else list(scope.inactive),
         applied_periods=months or [],
         applied_employee_ids=[str(i) for i in emp_ids or []],
         ageing_bucket=bi_data.ageing_bucket,

@@ -42,8 +42,11 @@ def _receipt(e, key, ledger, brand, amount, d):
                 counter=[{"ledger_name": "UCO BANK OD", "ledger_class": "BANK", "amount": f"-{amount}"}], d=d)
 
 
-async def _summary(e, month, brand):
-    r = await e["c"].get("/api/v1/dashboard/summary", params={"month": month, "brand": brand}, headers=e["admin_h"])
+async def _summary(e, month, brand, include_inactive=True):
+    # The test brand is first seen in Tally, so 3.3 creates it INACTIVE; 3.5 shows inactive brands only in the
+    # explicit history scope (include_inactive_brands).
+    r = await e["c"].get("/api/v1/dashboard/summary", params={"month": month, "brand": brand,
+                         "include_inactive_brands": str(include_inactive).lower()}, headers=e["admin_h"])
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -72,6 +75,8 @@ async def test_history_period_shows_past_year_and_stays_apart_from_live(env):
     assert fy["is_history"] is True and fy["period"] == "FY2025-26"
     assert D(str(fy["kpis"]["total_sales"])) == D("1300.00")
     assert D(str(fy["kpis"]["total_collection"])) == D("500.00")
+    hidden = await _summary(env, "FY2025-26", brand, include_inactive=False)   # 3.5 default: active brands only
+    assert D(str(hidden["kpis"]["total_sales"])) == D("0.00") and brand in hidden["hidden_brands"]
 
     jul = await _summary(env, "2025-07", brand)
     assert jul["is_history"] is True and D(str(jul["kpis"]["total_sales"])) == D("1000.00")
@@ -134,7 +139,8 @@ async def test_reports_accept_history_periods(env):
     c = env["c"]
 
     async def bi(month):
-        r = await c.get("/api/v1/reports/business-summary", params={"month": month, "brand": brand}, headers=h)
+        r = await c.get("/api/v1/reports/business-summary",
+                        params={"month": month, "brand": brand, "include_inactive_brands": "true"}, headers=h)
         assert r.status_code == 200, r.text
         return r.json()
 

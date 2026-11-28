@@ -57,6 +57,7 @@ from app.services.brand_service import (
     BRAND_ALIASES,
 )
 from app.services.reporting_floor import effective_start
+from app.services.brand_scope import effective_brand_filter, load_scope
 from app.services.report_filters import (
     UNATTRIBUTED_BRAND,
     SnapshotWindow,
@@ -334,10 +335,14 @@ async def collect_bi_entries(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     ageing_bucket: Optional[str] = None,
+    include_inactive_brands: bool = False,
 ) -> _BiCollection:
     """
     The ONE source of outlet+brand money figures for the Dashboard, the Business BI report and the
     Outstanding & Ageing report (so their totals reconcile for the same filters).
+
+    Brand scope (3.5): by default only ACTIVE master brands and unattributed money are counted
+    (services/brand_scope.py); ``include_inactive_brands=True`` adds discontinued brands (history).
 
     Data source:
       * SNAPSHOT      - outlet financial snapshots in the window. FLOWS (sales, collection) are summed across
@@ -350,6 +355,7 @@ async def collect_bi_entries(
     ``ageing_bucket`` keeps only the outstanding that falls in that bucket: market outstanding = that bucket,
     the other buckets are 0, and only outlets with money in that bucket remain (collections follow them).
     """
+    brand = await effective_brand_filter(session, brand, include_inactive_brands)
     window = resolve_snapshot_window(month, start_date, end_date)
     today = ist_now().date()
     emp_ids = as_uuid_list(employee_id)
@@ -565,6 +571,7 @@ class ReportService:
         month: Optional[str] = None,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
+        include_inactive_brands: bool = False,
     ) -> OverviewReportData:
         """
         Consolidated Overview KPIs based on real database records.
@@ -580,6 +587,7 @@ class ReportService:
             month=month,
             start_date=start_date,
             end_date=end_date,
+            include_inactive_brands=include_inactive_brands,
         )
 
         # Count total active employees within filter scope
@@ -725,6 +733,7 @@ class ReportService:
         month: Optional[str] = None,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
+        include_inactive_brands: bool = False,
     ) -> list[OutletReportRow]:
         """
         Outlet directory report: ONE row per outlet (employees are aggregated into
@@ -736,6 +745,7 @@ class ReportService:
         """
         from app.services.customer_service import extract_coords
 
+        brand = await effective_brand_filter(session, brand, include_inactive_brands)
         window = resolve_snapshot_window(month, start_date, end_date)
         eff = effective_snapshots(window, brand)
         agg = (
@@ -844,12 +854,14 @@ class ReportService:
         query: Optional[str] = None,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
+        include_inactive_brands: bool = False,
     ) -> tuple[list[OutstandingAgeingReportRow], "_BiCollection"]:
         """Every outlet+brand with money outstanding, from the SAME entries as the dashboard
         (collect_bi_entries): snapshots when the period has any, otherwise live Tally invoices."""
         col = await collect_bi_entries(
             session, brand=brand, zone_id=zone_id, area_id=area_id, employee_id=employee_id, month=month,
             start_date=start_date, end_date=end_date, ageing_bucket=ageing_bucket,
+            include_inactive_brands=include_inactive_brands,
         )
         zero = Decimal("0.00")
         grouped: dict[tuple, dict] = {}
@@ -900,6 +912,7 @@ class ReportService:
         limit: Optional[int] = None,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
+        include_inactive_brands: bool = False,
     ) -> list[OutstandingAgeingReportRow]:
         """
         Market Outstanding & Ageing Buckets, one row per outlet+brand with money outstanding.
@@ -911,6 +924,7 @@ class ReportService:
         rows, _ = await ReportService._outstanding_rows(
             session, brand=brand, zone_id=zone_id, area_id=area_id, employee_id=employee_id,
             ageing_bucket=ageing_bucket, month=month, query=query, start_date=start_date, end_date=end_date,
+            include_inactive_brands=include_inactive_brands,
         )
         start = skip or 0
         return rows[start:start + limit] if limit is not None else rows[start:]
@@ -927,11 +941,13 @@ class ReportService:
         query: Optional[str] = None,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
+        include_inactive_brands: bool = False,
     ) -> OutstandingSummary:
         """Totals over ALL rows of the filtered outstanding report (for the header, pagination and checks)."""
         rows, col = await ReportService._outstanding_rows(
             session, brand=brand, zone_id=zone_id, area_id=area_id, employee_id=employee_id,
             ageing_bucket=ageing_bucket, month=month, query=query, start_date=start_date, end_date=end_date,
+            include_inactive_brands=include_inactive_brands,
         )
         zero = Decimal("0.00")
         tot = lambda f: sum((getattr(r, f) for r in rows), zero)  # noqa: E731
@@ -971,12 +987,14 @@ class ReportService:
         limit: Optional[int] = None,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
+        include_inactive_brands: bool = False,
     ) -> list[CollectionReportRow]:
         """
         Collections report: one row per outlet+brand with the collection / sales
         FLOWS summed across all snapshots in the window; ``snapshot_date`` is the
         latest snapshot date in the window ("as of").
         """
+        brand = await effective_brand_filter(session, brand, include_inactive_brands)
         window = resolve_snapshot_window(month, start_date, end_date)
         eff = effective_snapshots(window, brand)
         stmt = (
@@ -1359,11 +1377,13 @@ class ReportService:
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
         ageing_bucket: Optional[str] = None,
+        include_inactive_brands: bool = False,
     ) -> BusinessBIDashboard:
         """Aggregated Business BI summaries (see :func:`collect_bi_entries` for the data source rules)."""
         dash, _ = await ReportService.build_business_bi(
             session, brand=brand, zone_id=zone_id, area_id=area_id, employee_id=employee_id, month=month,
             start_date=start_date, end_date=end_date, ageing_bucket=ageing_bucket,
+            include_inactive_brands=include_inactive_brands,
         )
         return dash
 
@@ -1378,12 +1398,14 @@ class ReportService:
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
         ageing_bucket: Optional[str] = None,
+        include_inactive_brands: bool = False,
     ) -> tuple[BusinessBIDashboard, Optional[set]]:
         """The BI dashboard plus, when an ageing bucket is selected, the set of outlets in that bucket
         (so the caller can scope its own counts - visits, collections, orders - to the same outlets)."""
         col = await collect_bi_entries(
             session, brand=brand, zone_id=zone_id, area_id=area_id, employee_id=employee_id, month=month,
             start_date=start_date, end_date=end_date, ageing_bucket=ageing_bucket,
+            include_inactive_brands=include_inactive_brands,
         )
         entries = col.entries
         window = col.window
@@ -1536,6 +1558,8 @@ class ReportService:
             month_ignored=window.month_ignored,
             ageing_bucket=col.ageing_key,
             ageing_basis=AGEING_BASIS_NOTE,
+            brand_scope="all" if include_inactive_brands else "active",
+            hidden_brands=[] if include_inactive_brands else list((await load_scope(session)).inactive),
         ), col.customer_ids
 
     # -----------------------------------------------------------------------

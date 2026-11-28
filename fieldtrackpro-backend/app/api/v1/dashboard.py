@@ -34,6 +34,7 @@ async def get_dashboard_summary(
     employee_id: Optional[list[str]] = Query(default=None, description="FOS employee id(s); repeat or comma-separate"),
     ageing_bucket: Optional[str] = Query(default=None, description="'<15', '15-30', '30-45', '45-60', '60-75', '75-90' or '>90'"),
     month: Optional[list[str]] = Query(default=None, description="Period(s) YYYY-MM or FYyyyy-yy; repeat or comma-separate; none/'ALL' = Current Live Data"),
+    include_inactive_brands: bool = Query(default=False, description="Include discontinued (inactive) brands - history view"),
 ):
     """
     Unified Executive Dashboard BI summary.
@@ -57,6 +58,7 @@ async def get_dashboard_summary(
         employee_id=scoped_emp_id,
         ageing_bucket=ageing_bucket,
         month=",".join(months) if months else None,
+        include_inactive_brands=include_inactive_brands,
     )
 
 

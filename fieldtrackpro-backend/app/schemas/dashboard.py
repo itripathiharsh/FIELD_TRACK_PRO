@@ -66,6 +66,9 @@ class DashboardSummaryResponse(BaseModel):
     ageing_bucket: Optional[str] = None
     ageing_basis: Optional[str] = None
     recent_visits: list[DashboardRecentVisit] = []
+    # 3.5: "active" = only active master brands + unattributed money; "all" = discontinued brands included.
+    brand_scope: str = "active"
+    hidden_brands: list[str] = []
 
 
 class EmployeeDayDashboardResponse(BaseModel):

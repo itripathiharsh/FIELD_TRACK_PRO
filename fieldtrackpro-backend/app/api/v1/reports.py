@@ -91,9 +91,11 @@ def bi_params(
     month: Optional[list[str]] = Query(default=None, description=_MONTH_DOC + _MULTI_DOC),
     start_date: Optional[date] = Query(default=None, description=_DATE_DOC),
     end_date: Optional[date] = Query(default=None, description=_DATE_DOC),
+    include_inactive_brands: bool = Query(default=False, description="Include discontinued (inactive) brands - history view. Default: active brands + unattributed only."),
 ) -> dict:
     return dict(brand=_multi(brand), zone_id=zone_id, area_id=area_id, employee_id=_multi_ids(employee_id),
-                month=_multi(month), start_date=start_date, end_date=end_date)
+                month=_multi(month), start_date=start_date, end_date=end_date,
+                include_inactive_brands=include_inactive_brands)
 
 
 def outstanding_params(
@@ -106,9 +108,11 @@ def outstanding_params(
     start_date: Optional[date] = Query(default=None, description=_DATE_DOC),
     end_date: Optional[date] = Query(default=None, description=_DATE_DOC),
     query: Optional[str] = Query(default=None, description="Outlet name/code, zone, area or employee"),
+    include_inactive_brands: bool = Query(default=False, description="Include discontinued (inactive) brands - history view. Default: active brands + unattributed only."),
 ) -> dict:
     return dict(brand=_multi(brand), zone_id=zone_id, area_id=area_id, employee_id=_multi_ids(employee_id),
-                ageing_bucket=ageing_bucket, month=_multi(month), start_date=start_date, end_date=end_date, query=query)
+                ageing_bucket=ageing_bucket, month=_multi(month), start_date=start_date, end_date=end_date, query=query,
+                include_inactive_brands=include_inactive_brands)
 
 
 def outlets_params(
@@ -121,9 +125,11 @@ def outlets_params(
     start_date: Optional[date] = Query(default=None, description=_DATE_DOC),
     end_date: Optional[date] = Query(default=None, description=_DATE_DOC),
     query: Optional[str] = Query(default=None),
+    include_inactive_brands: bool = Query(default=False, description="Include discontinued (inactive) brands - history view. Default: active brands + unattributed only."),
 ) -> dict:
     return dict(brand=_multi(brand), zone_id=zone_id, area_id=area_id, employee_id=_multi_ids(employee_id),
-                location_status=location_status, month=_multi(month), start_date=start_date, end_date=end_date, query=query)
+                location_status=location_status, month=_multi(month), start_date=start_date, end_date=end_date, query=query,
+                include_inactive_brands=include_inactive_brands)
 
 
 def collections_report_params(
@@ -135,9 +141,11 @@ def collections_report_params(
     start_date: Optional[date] = Query(default=None, description=_DATE_DOC),
     end_date: Optional[date] = Query(default=None, description=_DATE_DOC),
     query: Optional[str] = Query(default=None),
+    include_inactive_brands: bool = Query(default=False, description="Include discontinued (inactive) brands - history view. Default: active brands + unattributed only."),
 ) -> dict:
     return dict(brand=_multi(brand), zone_id=zone_id, area_id=area_id, employee_id=_multi_ids(employee_id),
-                month=_multi(month), start_date=start_date, end_date=end_date, query=query)
+                month=_multi(month), start_date=start_date, end_date=end_date, query=query,
+                include_inactive_brands=include_inactive_brands)
 
 
 def visits_params(
@@ -416,8 +424,20 @@ async def export_visits_detailed(
 # ---------------------------------------------------------------------------
 # 7. PHASE 4: MONTHLY REPORTING PERIODS & HISTORICAL SNAPSHOTS
 # ---------------------------------------------------------------------------
-async def _periods_read(session, only_with_data: bool) -> list[MonthlyPeriodRead]:
+async def _periods_read(session, only_with_data: bool, include_inactive_brands: bool = False) -> list[MonthlyPeriodRead]:
     periods = await period_service.ensure_monthly_periods_synced(session, only_with_data=only_with_data)
+    out = await _periods_rows(periods)
+    from app.services.brand_scope import month_flows
+    flows = await month_flows(session, include_inactive_brands)
+    for r in out:
+        s_amt, c_amt = flows.get((r.period_year, r.period_month), (None, None))
+        r.brand_scope = "all" if include_inactive_brands else "active"
+        r.scope_sales = s_amt if s_amt is not None else 0
+        r.scope_collection = c_amt if c_amt is not None else 0
+    return out
+
+
+async def _periods_rows(periods) -> list[MonthlyPeriodRead]:
     return [
         MonthlyPeriodRead(
             id=p.id,
@@ -447,29 +467,33 @@ async def _periods_read(session, only_with_data: bool) -> list[MonthlyPeriodRead
 @router.get("/reports/monthly-periods", response_model=list[MonthlyPeriodRead])
 async def get_monthly_periods(
     only_with_data: bool = Query(default=False, description="Filter for periods that contain real imported transaction data"),
+    include_inactive_brands: bool = Query(default=False, description="Scope of scope_sales / scope_collection"),
     current_user: CurrentUser = None,
     session=Depends(get_async_session),
 ) -> list[MonthlyPeriodRead]:
     """Lists all historical and current monthly reporting periods with automatic month rollover."""
-    return await _periods_read(session, only_with_data)
+    return await _periods_read(session, only_with_data, include_inactive_brands)
 
 
 @router.get("/reports/monthly-periods/export")
 async def export_monthly_periods(
     only_with_data: bool = Query(default=True, description="Only periods that contain imported data (as shown in the UI)"),
     format: ExportFormat = Query(default="xlsx"),
+    include_inactive_brands: bool = Query(default=False, description="Scope of the brand-scoped columns"),
     current_user: CurrentUser = None,
     session=Depends(get_async_session),
 ):
     """Exports the Monthly Snapshots (accounting periods) table to Excel / PDF."""
-    periods = await _periods_read(session, only_with_data)
+    periods = await _periods_read(session, only_with_data, include_inactive_brands)
     if only_with_data:
         periods = [
             p for p in periods
             if float(p.total_sales or 0) > 0 or float(p.total_collection or 0) > 0
             or (p.snapshot_count or 0) > 0 or (p.total_outlets or 0) > 0
         ]
-    filters = [("Periods", "Periods with data" if only_with_data else "All periods")]
+    from app.services.brand_scope import load_scope
+    filters = [("Periods", "Periods with data" if only_with_data else "All periods"),
+               ("Brand scope", (await load_scope(session, include_inactive_brands)).describe())]
     table = rt.build_periods_table(periods, filters)
     return await _file_response(format, [table], "Monthly_Snapshots", False)
 

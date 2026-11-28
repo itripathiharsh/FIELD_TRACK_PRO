@@ -61,7 +61,7 @@ def _canon(raw: Optional[str]) -> Optional[str]:
     return resolve_canonical_brand_name(raw)
 
 
-async def brand_filter_options(session: AsyncSession) -> list[dict]:
+async def brand_filter_options(session: AsyncSession, include_inactive: bool = False) -> list[dict]:
     """The ACTIVE brands of the brand master (release 3.3: the admin-curated list), with how many Tally records
     each has, then 'Unattributed' when some records carry no brand. Inactive brands are not offered; their records
     still count in every total without a brand filter."""
@@ -74,8 +74,12 @@ async def brand_filter_options(session: AsyncSession) -> list[dict]:
     counts: dict[str, int] = defaultdict(int)
     for raw, n in list(inv.items()) + list(pay.items()):
         counts[normalize_brand_name(_canon(raw) or UNATTRIBUTED_BRAND)] += int(n)
-    active = (await session.execute(select(Brand).where(Brand.is_active.is_(True)))).scalars().all()
-    out = [{"name": b.name, "records": counts.get(b.normalized_name, 0), "unattributed": False} for b in active]
+    q = select(Brand) if include_inactive else select(Brand).where(Brand.is_active.is_(True))
+    master = (await session.execute(q)).scalars().all()
+    # 3.5: with discontinued brands included (history view), they are offered too - only when they hold records.
+    out = [{"name": b.name, "records": counts.get(b.normalized_name, 0), "unattributed": False,
+            "active": bool(b.is_active)}
+           for b in master if b.is_active or counts.get(b.normalized_name, 0)]
     out.sort(key=lambda r: (-r["records"], r["name"].lower()))
     un = counts.get(normalize_brand_name(UNATTRIBUTED_BRAND), 0)
     if un:

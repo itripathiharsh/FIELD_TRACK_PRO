@@ -43,10 +43,12 @@ def overview_params(
         "outstanding, overdue and ageing remain as of today.",
     ),
     end_date: date | None = Query(default=None, description=_DATE_DOC),
+    include_inactive_brands: bool = Query(default=False, description="Include discontinued (inactive) brands - history view"),
 ) -> dict:
     return dict(
         search=search, territory_id=territory_id, area_id=area_id, employee_id=employee_id,
         collection_status=collection_status, start_date=start_date, end_date=end_date,
+        include_inactive_brands=include_inactive_brands,
     )
 
 
@@ -82,9 +84,10 @@ async def export_collections_overview(
     status = f["collection_status"].value if f["collection_status"] else None
     filters, filtered = await rt.describe_filters(
         session,
-        ["date", "zone", "area", "employee", "status", "search"],
+        ["date", "brand", "zone", "area", "employee", "status", "search"],
         start_date=f["start_date"], end_date=f["end_date"], zone_id=f["territory_id"],
         area_id=f["area_id"], employee_id=f["employee_id"], status=status, query=f["search"],
+        include_inactive_brands=f["include_inactive_brands"],
     )
     has_period = f["start_date"] is not None or f["end_date"] is not None
     table = rt.build_collections_overview_table(resp, filters, has_period, resp.as_of_date)

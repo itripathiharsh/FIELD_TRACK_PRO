@@ -35,6 +35,9 @@ class BrandSummary(PositionFields):
     payment_count: int
     latest_invoice_date: date | None
     latest_payment_date: date | None
+    # 3.5: False for a discontinued (inactive) brand. The outlet account is the ledger statement and keeps every
+    # brand so it still equals Tally; the UI labels these rows "Discontinued".
+    brand_active: bool = True
 
 
 class LedgerPosition(BaseModel):

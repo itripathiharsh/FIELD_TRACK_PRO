@@ -27,11 +27,12 @@ FinanceRead = Depends(require_role(Role.ADMIN, Role.ACCOUNTANT))
 
 
 @router.get("/filter-options", dependencies=[FinanceRead])
-async def brand_filter_options(session: DbSession):
-    """Brands to offer in the Dashboard / Reports brand filter: every brand that has Tally invoices or
-    receipts (most records first), plus 'Unattributed' when Tally sends records without a brand."""
+async def brand_filter_options(session: DbSession, include_inactive_brands: bool = Query(False)):
+    """Brands to offer in the Dashboard / Reports brand filter: the ACTIVE master brands (most records first),
+    plus 'Unattributed' when Tally sends records without a brand. ``include_inactive_brands`` (history view) also
+    offers discontinued brands that hold records."""
     from app.services.brand_reconciliation import brand_filter_options as _opts
-    return await _opts(session)
+    return await _opts(session, include_inactive_brands)
 
 
 @router.get("/reconciliation", dependencies=[FinanceRead])
