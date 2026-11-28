@@ -28,6 +28,11 @@ class Employee(Base):
     aadhaar_no: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     pan_no: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 3.5: an EMPLOYEE authorised to plan monthly targets for the FOS reporting to them (no new application role).
+    is_team_leader: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    reports_to_employee_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("employees.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

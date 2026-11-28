@@ -37,6 +37,7 @@ from app.api.v1 import (
     orders,
     account,
     security_audit,
+    targets,
 )
 
 api_router = APIRouter()
@@ -78,6 +79,7 @@ api_router.include_router(collections.router)
 api_router.include_router(field_exceptions.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(visit_planning.router)
+api_router.include_router(targets.router)
 api_router.include_router(tally_integration.router)
 api_router.include_router(outlet_mapping.router)
 

@@ -117,6 +117,9 @@ class EmployeeRead(BaseModel):
     must_change_password: bool = False
     assigned_outlets_count: int = 0
     created_at: datetime
+    # 3.5: target planning hierarchy (no new application role).
+    is_team_leader: bool = False
+    reports_to_employee_id: uuid.UUID | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
