@@ -58,6 +58,8 @@ import { formatMoney as formatCurrency } from '../utils/money';
 import { formatIstDate, formatIstDateTime, istToday } from '../utils/ist';
 import { MultiSelectFilter } from '../components/filters/MultiSelectFilter';
 import { BrandScopeToggle } from '../components/filters/BrandScopeToggle';
+import { TargetOverview } from '../components/targets/TargetOverview';
+import type { TargetSummary } from '../types';
 import { joinMulti, splitMulti } from '../utils/multiValue';
 import {
   AGEING_BUCKETS,
@@ -93,6 +95,8 @@ export const DashboardPage: React.FC = () => {
   // 3.5: active brands only by default; ?brands=all = include discontinued brands (history).
   const [includeInactiveBrands, setIncludeInactiveBrands] = useState<boolean>(() => includeInactiveFromSearch(searchParams));
   const [brandFilterOptions, setBrandFilterOptions] = useState<BrandFilterOption[] | null>(null);
+  // 3.5: Target vs Achievement for one month: the single month selected in the Period filter, else this month (IST).
+  const [targetSummary, setTargetSummary] = useState<TargetSummary | null>(null);
   const [biUnavailable, setBiUnavailable] = useState(false);
 
   // Reference filter options
@@ -241,6 +245,22 @@ export const DashboardPage: React.FC = () => {
       setIsFinalizingPeriod(false);
     }
   };
+
+  const targetMonth = useMemo(() => {
+    const picked = splitMulti(selectedMonth);
+    return picked.length === 1 && /^\d{4}-\d{2}$/.test(picked[0]) ? picked[0] : istToday().slice(0, 7);
+  }, [selectedMonth]);
+  useEffect(() => {
+    if (isAuthLoading || !user) return;
+    let live = true;
+    apiClient
+      .getTargetSummary(targetMonth, isAdmin && selectedEmployeeId !== 'ALL' && !selectedEmployeeId.includes(',') ? selectedEmployeeId : undefined)
+      .then((r) => live && setTargetSummary(r))
+      .catch(() => live && setTargetSummary(null));
+    return () => {
+      live = false;
+    };
+  }, [isAuthLoading, user, isAdmin, targetMonth, selectedEmployeeId]);
 
   // Load reference master lists for filtering
   useEffect(() => {
@@ -1253,6 +1273,16 @@ export const DashboardPage: React.FC = () => {
           </div>
         </Card>
       )}
+
+      {/* 3.5: Target vs Achievement for the month (FOS = own, Team Leader = team, Admin = company / one FOS) */}
+      <div data-testid="dashboard-targets">
+        <TargetOverview summary={targetSummary} showFosTable={isAdmin} />
+        {splitMulti(selectedMonth).length !== 1 && (
+          <p className="mt-1 text-[11px] text-on-surface-variant">
+            Showing the current month. Pick one month in Period / Month to see that month&apos;s targets.
+          </p>
+        )}
+      </div>
 
       {/* Admin Executive BI Panels */}
       {isAdmin && dashboardBI && (

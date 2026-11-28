@@ -2384,3 +2384,33 @@ export interface EmployeeDayVisits {
   open_count: number;
   outlets_visited: number;
 }
+
+// ---- Release 3.5: monthly targets ----
+export interface TargetRow {
+  id: string; period: string; locked: boolean;
+  employee_id: string; employee_name?: string | null;
+  customer_id: string; outlet_name?: string | null; outlet_code?: string | null; brand?: string | null;
+  sales_target: string; sales_achieved: string; sales_remaining: string; sales_pct: number | null;
+  current_collection_target: string; old_outstanding_collection_target: string; total_collection_target: string;
+  collection_achieved: string; current_collection_achieved: string; old_outstanding_collection_achieved: string;
+  unallocated_collection: string; collection_remaining: string; collection_pct: number | null;
+  notes?: string | null; flags: string[];
+}
+export interface TargetTotals {
+  targets: number; outlets: number; fos: number;
+  sales_target: string; sales_achieved: string; sales_remaining: string; sales_pct: number | null;
+  current_collection_target: string; old_outstanding_collection_target: string;
+  collection_target: string; collection_achieved: string; collection_remaining: string; collection_pct: number | null;
+  current_collection_achieved: string; old_outstanding_collection_achieved: string; unallocated_collection: string;
+  flagged_rows: number;
+}
+export interface TargetList { period: string; locked: boolean; can_edit: boolean; viewer: string; rows: TargetRow[]; totals: TargetTotals; }
+export interface TargetSummary {
+  period: string; locked: boolean; viewer: string; scope: 'FOS' | 'TEAM' | 'COMPANY'; employee_id?: string | null;
+  totals: TargetTotals; fos: Array<TargetTotals & { employee_id: string; employee_name?: string | null }>;
+  daily: Array<{ date: string; sales: string | null; collection: string | null }>; rules: string;
+}
+export interface TargetInput {
+  month: string; employee_id: string; customer_id: string; brand?: string | null;
+  sales_target: string; current_collection_target: string; old_outstanding_collection_target: string; notes?: string | null;
+}

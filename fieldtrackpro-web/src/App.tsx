@@ -19,6 +19,7 @@ const TerritoriesPage = lazy(() => import('./pages/TerritoriesPage').then((m) =>
 const CustomersPage = lazy(() => import('./pages/CustomersPage').then((m) => ({ default: m.CustomersPage })));
 const VisitsPage = lazy(() => import('./pages/VisitsPage').then((m) => ({ default: m.VisitsPage })));
 const FosDayViewPage = lazy(() => import('./pages/FosDayViewPage').then((m) => ({ default: m.FosDayViewPage })));
+const MonthlyTargetsPage = lazy(() => import('./pages/MonthlyTargetsPage').then((m) => ({ default: m.MonthlyTargetsPage })));
 const VisitDetailsPage = lazy(() => import('./pages/VisitDetailsPage').then((m) => ({ default: m.VisitDetailsPage })));
 const AdhocReviewPage = lazy(() => import('./pages/AdhocReviewPage').then((m) => ({ default: m.AdhocReviewPage })));
 const MonthlyVisitPlanningPage = lazy(() => import('./pages/MonthlyVisitPlanningPage').then((m) => ({ default: m.MonthlyVisitPlanningPage })));
@@ -76,6 +77,7 @@ function ProtectedApp() {
           <Route path="/admin/visit-planning" element={<AdminRoute><AdminVisitPlanningPage /></AdminRoute>} />
           <Route path="/visits" element={<VisitsPage />} />
           <Route path="/fos-day" element={<FosDayViewPage />} />
+          <Route path="/targets" element={<MonthlyTargetsPage />} />
           <Route path="/visits/adhoc-review" element={<AdminRoute><AdhocReviewPage /></AdminRoute>} />
           <Route path="/visits/:id" element={<VisitDetailsPage />} />
           <Route path="/map" element={<AdminRoute><MapPage /></AdminRoute>} />

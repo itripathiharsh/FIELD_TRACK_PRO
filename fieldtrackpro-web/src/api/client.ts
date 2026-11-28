@@ -1572,6 +1572,39 @@ export class ApiClient {
     return this.request<Visit[]>(`/api/v1/visits${query}`);
   }
 
+  // ---- 3.5 monthly targets vs achievement ----
+  async getTargets(month: string, employeeId?: string): Promise<import('../types').TargetList> {
+    const p = new URLSearchParams({ month });
+    if (employeeId) p.set('employee_id', employeeId);
+    return this.request(`/api/v1/targets?${p.toString()}`);
+  }
+
+  async getTargetSummary(month: string, employeeId?: string): Promise<import('../types').TargetSummary> {
+    const p = new URLSearchParams({ month });
+    if (employeeId) p.set('employee_id', employeeId);
+    return this.request(`/api/v1/targets/summary?${p.toString()}`);
+  }
+
+  async saveTargetsBulk(targets: import('../types').TargetInput[]): Promise<{ saved: number; ids: string[] }> {
+    return this.request('/api/v1/targets/bulk', { method: 'POST', body: JSON.stringify({ targets }) });
+  }
+
+  async deleteTarget(id: string): Promise<void> {
+    await this.request(`/api/v1/targets/${id}`, { method: 'DELETE' });
+  }
+
+  async suggestTargetOutlets(employeeId: string, month: string): Promise<Array<{ customer_id: string; outlet_name: string; outlet_code?: string | null; last_month_sales: string }>> {
+    return this.request(`/api/v1/targets/suggest-outlets?employee_id=${employeeId}&month=${month}`);
+  }
+
+  async getTargetTeam(): Promise<Array<{ employee_id: string; full_name: string; employee_code?: string | null; is_team_leader: boolean; reports_to_employee_id?: string | null }>> {
+    return this.request('/api/v1/targets/team');
+  }
+
+  async setTargetTeam(employeeId: string, body: { is_team_leader?: boolean; reports_to_employee_id?: string; clear_reports_to?: boolean }): Promise<unknown> {
+    return this.request(`/api/v1/targets/team/${employeeId}`, { method: 'PATCH', body: JSON.stringify(body) });
+  }
+
   /** 3.5: every outlet one FOS visited on one IST day (admin: any FOS). */
   async getEmployeeDayVisits(employeeId: string, workDate?: string): Promise<import('../types').EmployeeDayVisits> {
     const q = workDate ? `?work_date=${encodeURIComponent(workDate)}` : '';
