@@ -2450,8 +2450,9 @@ export interface PlanLevel extends PlanAmounts {
   sales_remaining: string; collection_remaining: string;
   allocated?: PlanAmounts; unallocated?: PlanAmounts;
 }
+export interface PlanFlag { code: string; message: string }
 export interface PlanFos {
-  employee_id: string; employee_name?: string | null; can_assign: boolean;
+  employee_id: string; employee_name?: string | null; can_assign: boolean; flags?: PlanFlag[];
   target: { set: boolean; sales_goal: string; current_collection_goal: string; old_outstanding_collection_goal: string; collection_goal: string };
   actual: { sales_achieved: string; collection_achieved: string; current_collection_achieved: string;
     old_outstanding_collection_achieved: string; unallocated_collection: string };
@@ -2462,9 +2463,14 @@ export interface PlanFos {
 }
 export interface PlanTeam extends PlanLevel {
   team_leader_id: string; team_leader_name?: string | null; fos: PlanFos[]; outlet_planning_complete: number; fos_count: number;
+  flags?: PlanFlag[];
 }
 export interface TargetPlan {
   period: string; viewer: 'ADMIN' | 'ACCOUNTANT' | 'TEAM_LEADER' | 'FOS'; locked: boolean; past_month: boolean;
-  teams: PlanTeam[]; company?: PlanLevel & { can_edit: boolean }; direct_fos?: PlanFos[];
+  /** From the existing Team Leader configuration: none / exactly one / several active Team Leaders. */
+  flow?: 'COMPANY' | 'SINGLE_TEAM_LEADER' | 'MULTIPLE_TEAM_LEADERS'; team_leader_count?: number;
+  /** Saved records that need reconciliation (shown, never changed automatically). */
+  reconciliation?: Array<PlanFlag & { level: string; employee_id?: string | null; name?: string | null; team_leader?: string | null }>;
+  teams: PlanTeam[]; company?: PlanLevel & { can_edit: boolean; source?: 'COMPANY' | 'TEAM_LEADER' }; direct_fos?: PlanFos[];
   can_assign_team_leaders?: boolean; me?: PlanFos | null; can_plan_outlets?: boolean; rules: string;
 }

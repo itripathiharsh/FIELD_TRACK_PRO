@@ -260,8 +260,15 @@ export const MonthlyTargetsPage: React.FC = () => {
 
       {!fos && <PlanningHierarchy month={month} refreshKey={planKey} onLoaded={setPlan} onSaved={() => void load()} />}
 
-      {list?.viewer !== 'FOS' && (
+      {list && list.viewer !== 'FOS' && (fos || list.viewer !== 'ADMIN') && (
         <GoalsPanel month={month} employeeId={fos} cap={goalsCap}
+                    onSaved={() => { void load(); setPlanKey((k) => k + 1); }} />
+      )}
+      {/* Admin, no officer picked: FOS under a Team Leader are shown (read-only) under that Team Leader above; only
+          FOS without a Team Leader are assigned here. Pick an officer above to inspect or revise one target. */}
+      {list?.viewer === 'ADMIN' && !fos && plan?.viewer === 'ADMIN' && (plan.direct_fos || []).length > 0 && (
+        <GoalsPanel month={month} employeeId="" onlyEmployeeIds={(plan.direct_fos || []).map((f) => f.employee_id)}
+                    title={plan.flow === 'COMPANY' ? 'Assign targets to field officers' : 'Field officers without a Team Leader (assigned by the admin)'}
                     onSaved={() => { void load(); setPlanKey((k) => k + 1); }} />
       )}
       {list?.viewer === 'FOS' && <GoalsPanel month={month} employeeId="" />}

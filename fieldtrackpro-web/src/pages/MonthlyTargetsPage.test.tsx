@@ -154,11 +154,13 @@ describe('MonthlyTargetsPage (3.5)', () => {
       '/api/v1/targets/team': [{ employee_id: FOS, full_name: 'Rahul Sharma', is_team_leader: false }],
       '/api/v1/targets/summary': SUMMARY('COMPANY'),
       '/api/v1/targets/goals': GOALS(true),
-      '/api/v1/targets/plan': PLAN('ADMIN', { company: { ...LEVEL('15000000', '5000000', '3000000'), can_edit: true }, direct_fos: [], can_assign_team_leaders: true }),
+      '/api/v1/targets/plan': PLAN('ADMIN', { flow: 'COMPANY', teams: [], company: { ...LEVEL('15000000', '5000000', '3000000'), can_edit: true, source: 'COMPANY' },
+                                              direct_fos: [PFOS('0')], can_assign_team_leaders: true }),
       '/api/v1/targets': { period: '2026-11', locked: false, can_edit: true, viewer: 'ADMIN', rows: [], totals: TOTALS },
     });
     renderWithProviders(<MonthlyTargetsPage />, { route: '/targets?month=2026-11' });
     const team = await screen.findByTestId('goal-team-table');
+
     await waitFor(() => expect(within(team).getByText('Rahul Sharma')).toBeInTheDocument());
     // Whole month: typing a goal updates %, the total row and the unsaved marker at once (before saving).
     const monthInput = within(team).getByLabelText(/sales_goal week 0/) as HTMLInputElement;
@@ -228,9 +230,69 @@ describe('MonthlyTargetsPage (3.5)', () => {
     expect(screen.queryByTestId('plan-admin')).not.toBeInTheDocument();
     // live unallocated while assigning FOS targets
     const team = await screen.findByTestId('goal-team-table');
+
     await waitFor(() => expect(within(team).getByTestId('goals-cap-left').textContent).toMatch(/₹92,00,000/));   // 1 Cr - 8 L typed
     fireEvent.change(within(team).getByLabelText(/sales_goal week 0/), { target: { value: '10000001' } });
     expect(within(team).getByTestId('goals-cap-left').textContent).toMatch(/over by ₹1/);
     expect(within(screen.getByTestId('goals-panel')).getByRole('button', { name: /save targets/i })).toBeDisabled();
+  });
+
+  it('one Team Leader (case B): the target goes straight to him; the company line is that same budget, not extra', async () => {
+    signIn(ADMIN_USER);
+    const spy = mockApi({
+      ...baseRoutes(ADMIN_USER),
+      '/api/v1/employees': [{ id: FOS, full_name: 'Rahul Sharma', employee_code: 'EMP-001', user: { role: 'EMPLOYEE' } }],
+      '/api/v1/targets/team': [{ employee_id: FOS, full_name: 'Rahul Sharma', is_team_leader: false, reports_to_employee_id: TL }],
+      '/api/v1/targets/summary': SUMMARY('COMPANY'),
+      '/api/v1/targets/goals': GOALS(true),
+      '/api/v1/targets/plan': PLAN('ADMIN', {
+        flow: 'SINGLE_TEAM_LEADER', team_leader_count: 1, direct_fos: [], can_assign_team_leaders: true,
+        company: { ...LEVEL('10000000', '4000000', '2000000', AMT('10000000', '4000000', '2000000')), can_edit: true, source: 'TEAM_LEADER' },
+      }),
+      [`/api/v1/targets/team-leaders/${TL}`]: { id: 't' },
+      '/api/v1/targets/company': { id: 'c' },
+      '/api/v1/targets': { period: '2026-11', locked: false, can_edit: true, viewer: 'ADMIN', rows: [], totals: TOTALS },
+    });
+    renderWithProviders(<MonthlyTargetsPage />, { route: '/targets?month=2026-11' });
+    const admin = await screen.findByTestId('plan-admin');
+    expect(within(admin).getByTestId('plan-flow').textContent).toMatch(/One Team Leader/);
+    expect(within(admin).queryByLabelText('Company Sales target')).not.toBeInTheDocument();     // no separate company step
+    expect(within(admin).queryByTestId('plan-company-left')).not.toBeInTheDocument();
+    expect(within(admin).getByText('Company budget')).toBeInTheDocument();
+    // the team's FOS are shown under the Team Leader, not again in a flat admin table
+    expect(screen.queryByTestId('goal-team-table')).not.toBeInTheDocument();
+    const vikas = within(admin).getByLabelText('Vikas Sales target') as HTMLInputElement;
+    fireEvent.change(vikas, { target: { value: '12000000' } });
+    expect(within(admin).getByRole('button', { name: /save targets/i })).not.toBeDisabled();
+    fireEvent.click(within(admin).getByRole('button', { name: /save targets/i }));
+    await waitFor(() => expect(spy.mock.calls.some(([u, init]) => String(u).endsWith(`/targets/team-leaders/${TL}`) &&
+      String((init as RequestInit)?.body).includes('"sales_target":"12000000"'))).toBe(true));
+    expect(spy.mock.calls.some(([u]) => String(u).endsWith('/targets/company'))).toBe(false);
+  });
+
+  it('saved targets that need reconciliation are listed and flagged, never treated as a new allocation', async () => {
+    signIn(ADMIN_USER);
+    const legacy = { ...PFOS('0'), flags: [{ code: 'TEAM_TARGET_MISSING', message: 'FOS target saved while Vikas has no Team Leader target for this month.' }] };
+    mockApi({
+      ...baseRoutes(ADMIN_USER),
+      '/api/v1/employees': [{ id: FOS, full_name: 'Rahul Sharma', employee_code: 'EMP-001', user: { role: 'EMPLOYEE' } }],
+      '/api/v1/targets/team': [{ employee_id: FOS, full_name: 'Rahul Sharma', is_team_leader: false, reports_to_employee_id: TL }],
+      '/api/v1/targets/summary': SUMMARY('COMPANY'),
+      '/api/v1/targets/goals': GOALS(true),
+      '/api/v1/targets/plan': PLAN('ADMIN', {
+        flow: 'SINGLE_TEAM_LEADER', direct_fos: [], can_assign_team_leaders: true,
+        teams: [{ ...TEAM, set: false, ...AMT('0', '0', '0'), fos: [legacy] }],
+        company: { ...LEVEL('0', '0', '0'), set: false, can_edit: true, source: 'TEAM_LEADER' },
+        reconciliation: [{ level: 'FOS', name: 'Rahul Sharma', team_leader: 'Vikas', ...legacy.flags[0] }],
+      }),
+      '/api/v1/targets': { period: '2026-11', locked: false, can_edit: true, viewer: 'ADMIN', rows: [], totals: TOTALS },
+    });
+    renderWithProviders(<MonthlyTargetsPage />, { route: '/targets?month=2026-11' });
+    const rec = await screen.findByTestId('plan-reconciliation');
+    expect(rec.textContent).toMatch(/Rahul Sharma.*team of Vikas.*no Team Leader target/);
+    const admin = screen.getByTestId('plan-admin');
+    expect(admin.textContent).toMatch(/no Team Leader target yet · ₹25,00,000(\.00)? of FOS targets saved earlier \(needs reconciliation\)/);
+    fireEvent.click(within(admin).getByRole('button', { name: /Vikas/ }));
+    expect(within(admin).getByTestId('flag-TEAM_TARGET_MISSING')).toBeInTheDocument();
   });
 });

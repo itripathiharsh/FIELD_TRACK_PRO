@@ -22,6 +22,10 @@ interface Props {
   /** The level above for the month: the Team Leader's assigned target (or what the company still has for direct FOS).
    *  Shown as "unallocated", live while typing; the server refuses a save that exceeds it. */
   cap?: { label: string; sales: number; current: number; old: number } | null;
+  /** Show only these officers in the team table (the admin's table lists FOS without a Team Leader only;
+   *  a Team Leader's FOS are shown under that Team Leader, so nothing is listed twice). */
+  onlyEmployeeIds?: string[] | null;
+  title?: string;
 }
 
 /**
@@ -29,7 +33,7 @@ interface Props {
  * 15-21, 22-28, 29-end). Set by an admin or the officer's Team Leader; the officer sees it read-only and plans
  * outlet targets towards it ("planned vs goal").
  */
-export function GoalsPanel({ month, employeeId, onSaved, cap }: Props) {
+export function GoalsPanel({ month, employeeId, onSaved, cap, onlyEmployeeIds, title }: Props) {
   const [data, setData] = useState<GoalList | null>(null);
   const [edits, setEdits] = useState<Record<string, Vals>>({});
   const [busy, setBusy] = useState(false);
@@ -41,7 +45,9 @@ export function GoalsPanel({ month, employeeId, onSaved, cap }: Props) {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const d = await apiClient.getGoals(month, employeeId || undefined);
+      const raw = await apiClient.getGoals(month, employeeId || undefined);
+      const keep = onlyEmployeeIds && !employeeId ? new Set(onlyEmployeeIds) : null;
+      const d = keep ? { ...raw, rows: raw.rows.filter((r) => keep.has(r.employee_id)) } : raw;
       setData(d);
       const e: Record<string, Vals> = {};
       for (const r of d.rows) {
@@ -56,7 +62,8 @@ export function GoalsPanel({ month, employeeId, onSaved, cap }: Props) {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load goals');
     }
-  }, [month, employeeId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [month, employeeId, (onlyEmployeeIds || []).join(',')]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -183,7 +190,7 @@ export function GoalsPanel({ month, employeeId, onSaved, cap }: Props) {
         <div className="flex items-center gap-2">
           <Flag className="w-4 h-4 text-primary" />
           <h3 className="font-headline-sm text-sm font-bold text-primary">
-            {single ? `Target for ${single.employee_name}` : editable ? 'Assign targets to field officers' : 'Field officer targets'}
+            {single ? `Target for ${single.employee_name}` : title || (editable ? 'Assign targets to field officers' : 'Field officer targets')}
           </h3>
         </div>
         {editable ? (

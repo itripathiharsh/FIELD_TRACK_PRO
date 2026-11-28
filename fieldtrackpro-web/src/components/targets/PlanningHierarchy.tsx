@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Building2, ChevronDown, ChevronRight, Save, Target, Users } from 'lucide-react';
 import { apiClient } from '../../api/client';
-import type { PlanAmounts, PlanFos, PlanLevel, PlanTeam, TargetPlan } from '../../types';
+import type { PlanAmounts, PlanFlag, PlanFos, PlanLevel, PlanTeam, TargetPlan } from '../../types';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { ErrorBanner } from '../ui/ErrorBanner';
@@ -47,6 +47,37 @@ function StillToPlan({ f }: { f: PlanFos }) {
   );
 }
 
+function Flags({ flags }: { flags?: PlanFlag[] }) {
+  if (!flags?.length) return null;
+  return (
+    <>
+      {flags.map((f) => (
+        <div key={f.code} className="text-[10px] font-normal text-amber-700" data-testid={`flag-${f.code}`}>⚠ {f.message}</div>
+      ))}
+    </>
+  );
+}
+
+function Reconciliation({ plan }: { plan: TargetPlan }) {
+  const items = plan.reconciliation || [];
+  if (!items.length) return null;
+  return (
+    <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900" data-testid="plan-reconciliation">
+      <div className="font-semibold">Saved targets that need reconciliation ({items.length})</div>
+      <p className="text-[11px]">These were saved earlier and are kept exactly as they are. Review and correct them; nothing is changed automatically.</p>
+      <ul className="mt-1 list-disc pl-5">
+        {items.map((i, k) => <li key={k}><b>{i.name}</b>{i.team_leader ? ` (team of ${i.team_leader})` : ''}: {i.message}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+const FLOW_TEXT: Record<string, string> = {
+  COMPANY: 'No Team Leader is configured: set the company target below; field officers are assigned directly by the admin.',
+  SINGLE_TEAM_LEADER: 'One Team Leader is configured: assign the month’s target straight to the Team Leader. That target is the company budget (not added on top).',
+  MULTIPLE_TEAM_LEADERS: 'Several Team Leaders are configured: set the company budget, then split it among the Team Leaders. Together they cannot exceed it.',
+};
+
 function FosMonitor({ rows }: { rows: PlanFos[] }) {
   if (!rows.length) return <p className="px-2 py-3 text-xs text-on-surface-variant">No field officers in this team.</p>;
   return (
@@ -64,7 +95,7 @@ function FosMonitor({ rows }: { rows: PlanFos[] }) {
       <tbody className="divide-y divide-surface-container-highest">
         {rows.map((f) => (
           <tr key={f.employee_id}>
-            <td className="px-2 py-1.5 font-semibold">{f.employee_name}</td>
+            <td className="px-2 py-1.5 font-semibold">{f.employee_name}<Flags flags={f.flags} /></td>
             <td className="px-2 py-1.5 text-right">{f.target.set ? formatMoney(f.target.sales_goal) : '—'}</td>
             <td className="px-2 py-1.5 text-right">
               {f.target.set ? `${formatMoney(f.target.collection_goal)} (${formatMoney(f.target.current_collection_goal)} / ${formatMoney(f.target.old_outstanding_collection_goal)})` : '—'}
@@ -131,12 +162,13 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
     }
     const assigned = { ...direct };
     for (const v of Object.values(tls)) for (const k of F) assigned[k] += n(v[k]);
-    const left = Object.fromEntries(F.map((k) => [k, n(company[k]) - assigned[k]])) as Record<Field, number>;
-    return { direct, assigned, left, over: F.filter((k) => left[k] < 0) };
+    const derived = plan?.company?.source === 'TEAM_LEADER';     // Case B: the Team Leader target IS the budget
+    const left = Object.fromEntries(F.map((k) => [k, derived ? 0 : n(company[k]) - assigned[k]])) as Record<Field, number>;
+    return { direct, assigned, left, over: F.filter((k) => left[k] < 0), derived };
   }, [plan, tls, company]);
 
   const dirtyTl = (t: PlanTeam) => F.some((k) => n(tls[t.team_leader_id]?.[k]) !== n(t[k]));
-  const dirtyCompany = !!plan?.company && F.some((k) => n(company[k]) !== n(plan.company?.[k]));
+  const dirtyCompany = !!plan?.company && plan.company.source !== 'TEAM_LEADER' && F.some((k) => n(company[k]) !== n(plan.company?.[k]));
 
   const saveAdmin = async () => {
     if (!plan) return;
@@ -222,6 +254,7 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
           <Users className="w-4 h-4 text-primary" />
           <h3 className="font-headline-sm text-sm font-bold text-primary">My team target</h3>
         </div>
+        <Reconciliation plan={plan} />
         {!t.set ? (
           <p className="text-xs text-on-surface-variant">The admin has not assigned your team target for this month yet.</p>
         ) : (
@@ -242,6 +275,7 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
                 ))}
               </tbody>
             </table>
+            <Flags flags={t.flags} />
             <LevelCards level={t} title="Team" />
           </>
         )}
@@ -280,6 +314,10 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
       </div>
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2 text-xs text-emerald-800">{notice}</div>}
+      {plan.flow && (
+        <p className="rounded-lg bg-surface-container-low p-2 text-xs text-on-surface" data-testid="plan-flow">{FLOW_TEXT[plan.flow]}</p>
+      )}
+      <Reconciliation plan={plan} />
 
       <div className="overflow-x-auto">
         <table className="w-full text-xs" data-testid="plan-company-table">
@@ -294,10 +332,14 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
           </thead>
           <tbody className="divide-y divide-surface-container-highest">
             <tr className="font-semibold bg-surface-container-lowest">
-              <td className="px-2 py-1.5">Company target{dirtyCompany && <span className="ml-1.5 text-[10px] text-amber-700">unsaved</span>}</td>
+              <td className="px-2 py-1.5">
+                {live.derived ? 'Company budget' : 'Company target'}
+                {dirtyCompany && <span className="ml-1.5 text-[10px] text-amber-700">unsaved</span>}
+                {live.derived && <div className="text-[10px] font-normal text-on-surface-variant">= the Team Leader target below (one Team Leader; not counted twice)</div>}
+              </td>
               {F.map((k) => (
                 <td key={k} className="px-2 py-1.5 text-right">
-                  {canEdit ? (
+                  {live.derived ? formatMoney(live.assigned[k]) : canEdit ? (
                     <input aria-label={`Company ${LABEL[k]} target`} className={CELL} inputMode="decimal" value={company[k]}
                            onChange={(e) => setCompany({ ...company, [k]: clean(e.target.value) })} />
                   ) : formatMoney(c[k])}
@@ -337,7 +379,12 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
                       </div>
                     ) : (
                       <div className="pl-5 text-[10px] text-on-surface-variant">
-                        to FOS {formatMoney(t.allocated?.sales_target)} · unallocated {formatMoney(Math.max(n(v.sales_target) - n(t.allocated?.sales_target), 0))}
+                        {t.set
+                          ? `to FOS ${formatMoney(t.allocated?.sales_target)} · unallocated ${formatMoney(Math.max(n(v.sales_target) - n(t.allocated?.sales_target), 0))}`
+                          : n(t.allocated?.sales_target) > 0
+                            ? `no Team Leader target yet · ${formatMoney(t.allocated?.sales_target)} of FOS targets saved earlier (needs reconciliation)`
+                            : 'no Team Leader target yet'}
+                        <Flags flags={t.flags} />
                       </div>
                     )}
                   </td>
@@ -368,8 +415,9 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
             )}
           </tbody>
           <tfoot>
+            {!live.derived && (
             <tr className="font-semibold" data-testid="plan-company-left">
-              <td className="px-2 py-2">Company target not yet assigned</td>
+              <td className="px-2 py-2">{plan.teams.length ? 'Company target not yet assigned' : 'Company target not yet assigned to field officers'}</td>
               {F.map((k) => (
                 <td key={k} className={`px-2 py-2 text-right ${live.left[k] < 0 ? 'text-error' : 'text-amber-700'}`}>
                   {live.left[k] < 0 ? `over by ${formatMoney(-live.left[k])}` : formatMoney(live.left[k])}
@@ -377,6 +425,7 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
               ))}
               <td colSpan={3} />
             </tr>
+            )}
           </tfoot>
         </table>
       </div>
