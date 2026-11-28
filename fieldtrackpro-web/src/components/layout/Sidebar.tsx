@@ -23,8 +23,6 @@ import {
   ChevronDown,
   MapPinned,
   Target,
-  AlertTriangle,
-  DollarSign,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { canViewAdmin, isAccountant, isAdmin, resolveRole } from '../../utils/roles';
@@ -59,8 +57,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
     { id: 'sales', title: 'Sales & Collections', items: [
       { name: 'Monthly Targets',      path: '/targets',   icon: Target,          roles: ['ADMIN', 'EMPLOYEE'] },
       { name: 'Payment Collections',  path: '/payments',  icon: Wallet,          roles: ['ADMIN'] },
-      { name: 'Collections Workbench',path: '/reports',   icon: DollarSign,      roles: ['ADMIN'], tab: 'collections_workbench' },
-      { name: 'Outstanding & Ageing', path: '/reports',   icon: AlertTriangle,   roles: ['ADMIN'], tab: 'outstanding' },
     ] },
     { id: 'outlets', title: 'Outlets', items: [
       { name: 'Customers',            path: '/customers', icon: Building2,       roles: ['ADMIN'] },
