@@ -352,6 +352,10 @@ async def set_brand(session: AsyncSession, ledger_id: uuid.UUID, brand: Optional
     led.brand_override_by = actor.id if actor else None
     led.brand_override_at = _now()
     await session.flush()
+    # 3.5: the correction reaches every report at once - the ledger's existing invoices / receipts are re-labelled
+    # with the shared rule (audited, reversible; amounts untouched).
+    from app.services.brand_attribution import reattribute
+    await reattribute(session, apply=True, actor_id=actor.id if actor else None, ledger_ids=[led.id])
     return _event(session, "BRAND_OVERRIDE", actor, led.id, led.customer_id, led.customer_id,
                   before={"brand_override": previous, "brand_override_by": str(prev_by) if prev_by else None,
                           "brand_override_at": prev_at.isoformat() if prev_at else None}, batch_id=batch_id)
@@ -791,6 +795,9 @@ async def revert_batch(session: AsyncSession, batch_id: uuid.UUID, actor: Option
                 led.brand_override = b.get("brand_override")
                 led.brand_override_by = uuid.UUID(b["brand_override_by"]) if b.get("brand_override_by") else None
                 led.brand_override_at = datetime.fromisoformat(b["brand_override_at"]) if b.get("brand_override_at") else None
+                await session.flush()
+                from app.services.brand_attribution import reattribute
+                await reattribute(session, apply=True, actor_id=actor.id if actor else None, ledger_ids=[led.id])
         elif ev.action == "OUTLET_CODE":
             c = await session.get(Customer, ev.to_customer_id)
             if c is not None:

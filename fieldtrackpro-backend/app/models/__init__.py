@@ -68,6 +68,7 @@ from app.models.tally_fos import TallyFosGroup, FosAssignmentAudit, FosSyncRun, 
 from app.models.tally_voucher_index import TallyVoucherIndex
 from app.models.outlet_link_event import OutletLinkEvent
 from app.models.security_audit import SecurityAuditLog
+from app.models.brand_attribution import TallyBrandRule, BrandAttributionAudit
 
 
 
@@ -160,6 +161,8 @@ __all__ = [
     "VisitPresenceConfirmation",
     "PresenceResponse",
     "SystemAlert",
+    "TallyBrandRule",
+    "BrandAttributionAudit",
     "AlertSeverity",
     "AlertStatus",
 ]

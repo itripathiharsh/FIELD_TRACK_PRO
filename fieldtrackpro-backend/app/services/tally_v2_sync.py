@@ -717,7 +717,7 @@ async def _index_voucher(session, v: VoucherItem, company_guid: Optional[str]) -
 
 
 async def _sync_one_voucher(session, v: VoucherItem, resolver: CustomerResolver, uid, now, st: _Stats,
-                            company_guid: Optional[str] = None) -> None:
+                            company_guid: Optional[str] = None, brand_ctx=None) -> None:
     stored = await _stored_alter_id(session, v.guid)
     if v.alter_id is not None and stored is not None and v.alter_id < stored:
         st.excluded["STALE_VERSION"] = st.excluded.get("STALE_VERSION", 0) + 1
@@ -736,8 +736,13 @@ async def _sync_one_voucher(session, v: VoucherItem, resolver: CustomerResolver,
         if cust is None:
             raise LookupError(f"ledger '{p.ledger_name}' is not a known customer (sync ledgers first)")
         lid = led.id if led is not None else None
-        if p.brand is None and led is not None and led.effective_brand:
-            p.brand = led.effective_brand  # the ledger's (Tally or client-confirmed) brand
+        # 3.5: ONE attribution rule for sync and history (services/brand_attribution.py): company, voucher type,
+        # admin override, confirmed group, the agent's ledger brand, then a brand named by the ledger group.
+        if brand_ctx is not None:
+            p.brand = brand_ctx.decide_for_ledger(led, voucher_type=v.voucher_type, line_brand=p.brand,
+                                                  company_guid=company_guid).brand or p.brand
+        elif p.brand is None and led is not None and led.effective_brand:
+            p.brand = led.effective_brand
         if p.kind == KIND_INVOICE:
             created = await _upsert_invoice(session, v, p, cust, uid, now, lid)
         elif p.kind == KIND_PAYMENT:
@@ -765,10 +770,12 @@ async def sync_vouchers(agent: SyncAgent, batch: VoucherSyncBatch, session: Asyn
     resolver = CustomerResolver(session)
     st = _Stats()
     now = _now()
+    from app.services.brand_attribution import BrandContext
+    brand_ctx = await BrandContext.load(session)
     for v in batch.vouchers:
         try:
             async with session.begin_nested():
-                await _sync_one_voucher(session, v, resolver, uid, now, st, batch.company_guid)
+                await _sync_one_voucher(session, v, resolver, uid, now, st, batch.company_guid, brand_ctx)
         except Exception as ex:  # one bad voucher fails alone
             resolver.cache.clear()
             st.failed += 1
@@ -863,7 +870,8 @@ async def _refresh_outlet_debtor_flag(session, cust: Customer) -> None:
     await business_scope.refresh_customer_flag(session, cust)
 
 
-async def _upsert_debtor(session, item: LedgerItem, batch: LedgerSyncBatch, uid, st: _Stats, conflicts: list):
+async def _upsert_debtor(session, item: LedgerItem, batch: LedgerSyncBatch, uid, st: _Stats, conflicts: list,
+                         brand_ctx=None):
     from app.services.tally_sync_service import ensure_area, ensure_territory
 
     name = item.name.strip()
@@ -950,6 +958,10 @@ async def _upsert_debtor(session, item: LedgerItem, batch: LedgerSyncBatch, uid,
     cust.needs_tally_entry = False
     await session.flush()
     await business_scope.apply_ledger_scope(session, led)  # 3.1: Distribution-only (no-op without rules)
+    if brand_ctx is not None:  # 3.5: the outlet-brand link follows the shared attribution rule (no voucher type here)
+        eff = brand_ctx.decide_for_ledger(led, company_guid=getattr(batch, "company_guid", None)).brand
+        if eff and eff != brand:
+            brand, brand_id = await _brand(session, eff)
     if brand and not (await session.execute(select(CustomerBrand.id).where(
             CustomerBrand.customer_id == cust.id, CustomerBrand.brand == brand))).first():
         session.add(CustomerBrand(customer_id=cust.id, brand=brand, brand_id=brand_id, is_active=True))
@@ -1000,11 +1012,13 @@ async def sync_ledgers(agent: SyncAgent, batch: LedgerSyncBatch, session: AsyncS
     if batch.snapshot_id:
         run = await _run(session, agent, batch.snapshot_id, "LEDGERS",
                          as_of_date=(batch.as_of or _now()).date())
+    from app.services.brand_attribution import BrandContext
+    brand_ctx = await BrandContext.load(session)
     for item in batch.ledgers:
         try:
             async with session.begin_nested():
                 if item.is_debtor:
-                    await _upsert_debtor(session, item, batch, uid, st, conflicts)
+                    await _upsert_debtor(session, item, batch, uid, st, conflicts, brand_ctx)
                 elif await _mark_non_debtor(session, item, st):
                     newly_non_debtor.append(item.name)
                 if run is not None:
