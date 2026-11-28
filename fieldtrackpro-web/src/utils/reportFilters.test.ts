@@ -40,7 +40,7 @@ describe('reportFilters - which filters apply where', () => {
     expect(applicableFilters('visits')).toContain('visitStatus');
     expect(applicableFilters('visits', 'geo')).not.toContain('visitStatus');
     expect(applicableFilters('collections_workbench')).not.toContain('brand');
-    expect(applicableFilters('monthly')).toEqual([]);
+    expect(applicableFilters('monthly')).toEqual(['brandScope']); // 3.5: only the brand-scope switch applies
   });
 });
 
@@ -127,6 +127,6 @@ describe('reportFilters - applied filters strip + notes derive from the params',
     expect(tabSemanticsNotes('outstanding', base({ month: '2026-09', startDate: '2026-09-01' })).join(' ')).toMatch(/month ignored/i);
     expect(tabSemanticsNotes('collections_workbench', base()).join(' ')).toMatch(/as of today/i);
     expect(tabSemanticsNotes('visits', base()).join(' ')).toMatch(/IST/);
-    expect(tabSemanticsNotes('monthly', base()).join(' ')).toMatch(/do not apply/i);
+    expect(tabSemanticsNotes('monthly', base()).join(' ')).toMatch(/every accounting period with data is listed/i);
   });
 });
