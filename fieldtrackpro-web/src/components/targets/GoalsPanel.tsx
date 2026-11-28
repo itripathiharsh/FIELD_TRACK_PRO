@@ -58,22 +58,29 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
   useEffect(() => { void load(); }, [load]);
 
   const blockOf = (r: GoalRow, p: number) => (p === 0 ? r.month : r.weeks.find((w) => w.week === p));
+  // Live figures: what is TYPED (saved or not), so %, still-to-plan and totals move as you type.
+  const live = (r: GoalRow, p: number) => {
+    const e = edits[key(r.employee_id, p)];
+    const sales = Number(e?.sales_goal || 0);
+    const coll = Number(e?.current_collection_goal || 0) + Number(e?.old_outstanding_collection_goal || 0);
+    return { sales, coll, has: sales > 0 || coll > 0 };
+  };
+  const livePct = (ach: string | undefined, goal: number) => (goal > 0 ? (Number(ach || 0) / goal) * 100 : null);
   const periodTotals = useMemo(() => {
     const t = { count: 0, salesGoal: 0, collGoal: 0, salesAch: 0, collAch: 0 };
     for (const r of data?.rows || []) {
-      const b = p0(r);
-      if (!b?.set) continue;
+      const g = live(r, period);
+      if (!g.has) continue;
+      const b = blockOf(r, period);
       t.count += 1;
-      t.salesGoal += Number(b.sales_goal);
-      t.collGoal += Number(b.collection_goal);
-      t.salesAch += Number(b.sales_achieved);
-      t.collAch += Number(b.collection_achieved);
+      t.salesGoal += g.sales;
+      t.collGoal += g.coll;
+      t.salesAch += Number(b?.sales_achieved || 0);
+      t.collAch += Number(b?.collection_achieved || 0);
     }
     return t;
-    function p0(r: GoalRow) {
-      return period === 0 ? r.month : r.weeks.find((w) => w.week === period);
-    }
-  }, [data, period]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, period, edits]);
   const editable = useMemo(() => (data?.rows || []).some((r) => r.can_edit), [data]);
   const set = (k: string, f: keyof Vals, v: string) =>
     setEdits((prev) => ({ ...prev, [k]: { ...prev[k], [f]: v.replace(/[^0-9.]/g, '') } }));
@@ -85,6 +92,25 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
     return Number(e.sales_goal) !== Number(orig.sales_goal) || Number(e.current_collection_goal) !== Number(orig.current_collection_goal)
       || Number(e.old_outstanding_collection_goal) !== Number(orig.old_outstanding_collection_goal);
   };
+
+  const unsaved = useMemo(() => {
+    let n = 0;
+    for (const r of data?.rows || []) {
+      if (!r.can_edit) continue;
+      for (const week of [0, ...r.weeks.map((w) => w.week)]) if (changed(r, week)) n += 1;
+    }
+    return n;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, edits]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
 
   const save = async () => {
     if (!data) return;
@@ -143,7 +169,14 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
           </h3>
         </div>
         {editable ? (
-          <Button size="sm" variant="primary" disabled={busy} onClick={save}><Save className="w-3.5 h-3.5 mr-1" /> Save goals</Button>
+          <div className="flex items-center gap-2">
+            {unsaved > 0 && (
+              <span className="text-[11px] font-semibold text-amber-700" data-testid="goals-unsaved">
+                {unsaved} unsaved change{unsaved === 1 ? '' : 's'}
+              </span>
+            )}
+            <Button size="sm" variant="primary" disabled={busy} onClick={save}><Save className="w-3.5 h-3.5 mr-1" /> Save goals</Button>
+          </div>
         ) : (
           <span className="text-[11px] text-on-surface-variant">
             {data?.locked ? 'Month closed: goals are locked.' : 'Read only - goals are set by your Team Leader or the admin.'}
@@ -157,8 +190,10 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
         <>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs" data-testid="goal-month-summary">
             {[
-              { k: 'Sales', goal: single.month.sales_goal, ach: single.month.sales_achieved, rem: single.month.sales_remaining, p: single.month.sales_pct },
-              { k: 'Collection', goal: single.month.collection_goal, ach: single.month.collection_achieved, rem: single.month.collection_remaining, p: single.month.collection_pct },
+              { k: 'Sales', goal: live(single, 0).sales, ach: single.month.sales_achieved,
+                rem: Math.max(live(single, 0).sales - Number(single.month.sales_achieved), 0), p: livePct(single.month.sales_achieved, live(single, 0).sales) },
+              { k: 'Collection', goal: live(single, 0).coll, ach: single.month.collection_achieved,
+                rem: Math.max(live(single, 0).coll - Number(single.month.collection_achieved), 0), p: livePct(single.month.collection_achieved, live(single, 0).coll) },
             ].map((b) => (
               <div key={b.k} className="rounded-lg border border-outline-variant p-2.5">
                 <div className="flex justify-between font-semibold"><span>{b.k} goal (month)</span><span className="text-primary">{pct(b.p)}</span></div>
@@ -168,10 +203,10 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
             <div className="rounded-lg border border-outline-variant p-2.5" data-testid="goal-plan-gap">
               <div className="font-semibold">Planned by outlet targets</div>
               <div className="text-on-surface-variant mt-1">
-                Sales {formatMoney(single.planned.sales)} · still to plan {formatMoney(single.planned.sales_gap)}
+                Sales {formatMoney(single.planned.sales)} · still to plan {formatMoney(Math.max(live(single, 0).sales - Number(single.planned.sales), 0))}
               </div>
               <div className="text-on-surface-variant">
-                Collection {formatMoney(single.planned.collection)} · still to plan {formatMoney(single.planned.collection_gap)}
+                Collection {formatMoney(single.planned.collection)} · still to plan {formatMoney(Math.max(live(single, 0).coll - Number(single.planned.collection), 0))}
               </div>
             </div>
           </div>
@@ -191,7 +226,7 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
                 <tr className="font-semibold">
                   <td className="px-2 py-1.5">Whole month</td>
                   {inputs(single, 0)}
-                  <td className="px-2 py-1.5 text-right">{formatMoney(single.month.sales_achieved)} ({pct(single.month.sales_pct)})</td>
+                  <td className="px-2 py-1.5 text-right">{formatMoney(single.month.sales_achieved)} ({pct(livePct(single.month.sales_achieved, live(single, 0).sales))})</td>
                   <td className="px-2 py-1.5 text-right">{formatMoney(single.month.collection_achieved)} ({formatMoney(single.month.current_collection_achieved)} / {formatMoney(single.month.old_outstanding_collection_achieved)})</td>
                 </tr>
                 {single.weeks.map((w) => (
@@ -248,13 +283,17 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
               <tbody className="divide-y divide-surface-container-highest">
                 {(data?.rows || []).map((r) => {
                   const b = blockOf(r, period);
+                  const g = live(r, period);
                   return (
                     <tr key={r.employee_id}>
-                      <td className="px-2 py-1.5 font-semibold">{r.employee_name}</td>
+                      <td className="px-2 py-1.5 font-semibold">
+                        {r.employee_name}
+                        {changed(r, period) && <span className="ml-1.5 text-[10px] font-semibold text-amber-700">unsaved</span>}
+                      </td>
                       {inputs(r, period)}
-                      <td className="px-2 py-1.5 text-right">{formatMoney(b?.sales_achieved || '0')}{b?.set ? ` (${pct(b.sales_pct)})` : ''}</td>
-                      <td className="px-2 py-1.5 text-right">{formatMoney(b?.collection_achieved || '0')}{b?.set ? ` (${pct(b.collection_pct)})` : ''}</td>
-                      {period === 0 && <td className="px-2 py-1.5 text-right">{r.month.set ? formatMoney(r.planned.sales_gap) : '—'}</td>}
+                      <td className="px-2 py-1.5 text-right">{formatMoney(b?.sales_achieved || '0')}{g.sales > 0 ? ` (${pct(livePct(b?.sales_achieved, g.sales))})` : ''}</td>
+                      <td className="px-2 py-1.5 text-right">{formatMoney(b?.collection_achieved || '0')}{g.coll > 0 ? ` (${pct(livePct(b?.collection_achieved, g.coll))})` : ''}</td>
+                      {period === 0 && <td className="px-2 py-1.5 text-right">{g.sales > 0 ? formatMoney(Math.max(g.sales - Number(r.planned.sales), 0)) : '—'}</td>}
                     </tr>
                   );
                 })}
@@ -262,11 +301,11 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
               {periodTotals.count > 0 && (
                 <tfoot>
                   <tr className="font-semibold">
-                    <td className="px-2 py-2">Total ({periodTotals.count} with a goal)</td>
+                    <td className="px-2 py-2">Total ({periodTotals.count} with a goal{unsaved ? ', incl. unsaved' : ''})</td>
                     <td className="px-2 py-2 text-right">{formatMoney(periodTotals.salesGoal)}</td>
                     <td className="px-2 py-2 text-right" colSpan={2}>Collection {formatMoney(periodTotals.collGoal)}</td>
-                    <td className="px-2 py-2 text-right">{formatMoney(periodTotals.salesAch)}</td>
-                    <td className="px-2 py-2 text-right">{formatMoney(periodTotals.collAch)}</td>
+                    <td className="px-2 py-2 text-right">{formatMoney(periodTotals.salesAch)} ({pct(livePct(String(periodTotals.salesAch), periodTotals.salesGoal))})</td>
+                    <td className="px-2 py-2 text-right">{formatMoney(periodTotals.collAch)} ({pct(livePct(String(periodTotals.collAch), periodTotals.collGoal))})</td>
                     {period === 0 && <td />}
                   </tr>
                 </tfoot>

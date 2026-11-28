@@ -100,6 +100,12 @@ describe('MonthlyTargetsPage (3.5)', () => {
     renderWithProviders(<MonthlyTargetsPage />, { route: '/targets?month=2026-11' });
     const team = await screen.findByTestId('goal-team-table');
     await waitFor(() => expect(within(team).getByText('Rahul Sharma')).toBeInTheDocument());
+    // Whole month: typing a goal updates %, the total row and the unsaved marker at once (before saving).
+    const monthInput = within(team).getByLabelText(/sales_goal week 0/) as HTMLInputElement;
+    fireEvent.change(monthInput, { target: { value: '1600000' } });
+    expect(team.querySelector('tfoot')?.textContent).toMatch(/16,00,000/);
+    expect(within(team).getByText('Rahul Sharma').parentElement?.textContent).toMatch(/25\.0%/);   // 4,00,000 of 16,00,000
+    expect(screen.getByTestId('goals-unsaved').textContent).toMatch(/1 unsaved change/);
     fireEvent.change(screen.getByLabelText('Goal period'), { target: { value: '1' } });
     const wk = within(team).getByLabelText(/sales_goal week 1/) as HTMLInputElement;
     fireEvent.change(wk, { target: { value: '250000' } });
