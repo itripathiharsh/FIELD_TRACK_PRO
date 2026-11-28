@@ -2441,3 +2441,30 @@ export interface GoalInput {
   month: string; employee_id: string; week: number; sales_goal: string; current_collection_goal: string;
   old_outstanding_collection_goal: string; notes?: string | null;
 }
+
+// ---- Release 3.5: target planning hierarchy (Admin -> Team Leader -> FOS -> Outlet) ----
+export type PlanAmounts = { sales_target: string; current_collection_target: string; old_outstanding_collection_target: string };
+export interface PlanLevel extends PlanAmounts {
+  set: boolean; collection_target: string;
+  sales_achieved: string; collection_achieved: string; sales_pct: number | null; collection_pct: number | null;
+  sales_remaining: string; collection_remaining: string;
+  allocated?: PlanAmounts; unallocated?: PlanAmounts;
+}
+export interface PlanFos {
+  employee_id: string; employee_name?: string | null; can_assign: boolean;
+  target: { set: boolean; sales_goal: string; current_collection_goal: string; old_outstanding_collection_goal: string; collection_goal: string };
+  actual: { sales_achieved: string; collection_achieved: string; current_collection_achieved: string;
+    old_outstanding_collection_achieved: string; unallocated_collection: string };
+  sales_pct: number | null; collection_pct: number | null; sales_remaining: string; collection_remaining: string;
+  outlet_planning: { planned_sales: string; planned_collection: string; still_to_plan_sales: string;
+    still_to_plan_collection: string; complete: boolean };
+  outlets_counted: number; shared_outlets_not_counted: number;
+}
+export interface PlanTeam extends PlanLevel {
+  team_leader_id: string; team_leader_name?: string | null; fos: PlanFos[]; outlet_planning_complete: number; fos_count: number;
+}
+export interface TargetPlan {
+  period: string; viewer: 'ADMIN' | 'ACCOUNTANT' | 'TEAM_LEADER' | 'FOS'; locked: boolean; past_month: boolean;
+  teams: PlanTeam[]; company?: PlanLevel & { can_edit: boolean }; direct_fos?: PlanFos[];
+  can_assign_team_leaders?: boolean; me?: PlanFos | null; can_plan_outlets?: boolean; rules: string;
+}

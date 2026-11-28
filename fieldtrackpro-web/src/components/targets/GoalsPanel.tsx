@@ -19,6 +19,9 @@ interface Props {
   /** '' = every FOS the viewer may see (team / company table); an id = that FOS with weekly goals. */
   employeeId: string;
   onSaved?: () => void;
+  /** The level above for the month: the Team Leader's assigned target (or what the company still has for direct FOS).
+   *  Shown as "unallocated", live while typing; the server refuses a save that exceeds it. */
+  cap?: { label: string; sales: number; current: number; old: number } | null;
 }
 
 /**
@@ -26,7 +29,7 @@ interface Props {
  * 15-21, 22-28, 29-end). Set by an admin or the officer's Team Leader; the officer sees it read-only and plans
  * outlet targets towards it ("planned vs goal").
  */
-export function GoalsPanel({ month, employeeId, onSaved }: Props) {
+export function GoalsPanel({ month, employeeId, onSaved, cap }: Props) {
   const [data, setData] = useState<GoalList | null>(null);
   const [edits, setEdits] = useState<Record<string, Vals>>({});
   const [busy, setBusy] = useState(false);
@@ -92,6 +95,21 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
     return Number(e.sales_goal) !== Number(orig.sales_goal) || Number(e.current_collection_goal) !== Number(orig.current_collection_goal)
       || Number(e.old_outstanding_collection_goal) !== Number(orig.old_outstanding_collection_goal);
   };
+
+  // Month targets typed for every officer (saved or not) against the cap from the level above.
+  const capLeft = useMemo(() => {
+    if (!cap) return null;
+    let sales = 0, current = 0, old = 0;
+    for (const r of data?.rows || []) {
+      const e = edits[key(r.employee_id, 0)];
+      sales += Number(e?.sales_goal || 0);
+      current += Number(e?.current_collection_goal || 0);
+      old += Number(e?.old_outstanding_collection_goal || 0);
+    }
+    return { sales: cap.sales - sales, current: cap.current - current, old: cap.old - old };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cap, data, edits]);
+  const overCap = !!capLeft && (capLeft.sales < 0 || capLeft.current < 0 || capLeft.old < 0);
 
   const unsaved = useMemo(() => {
     let n = 0;
@@ -165,7 +183,7 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
         <div className="flex items-center gap-2">
           <Flag className="w-4 h-4 text-primary" />
           <h3 className="font-headline-sm text-sm font-bold text-primary">
-            {single ? `Goals for ${single.employee_name}` : 'Monthly goals per field officer'}
+            {single ? `Target for ${single.employee_name}` : editable ? 'Assign targets to field officers' : 'Field officer targets'}
           </h3>
         </div>
         {editable ? (
@@ -175,11 +193,11 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
                 {unsaved} unsaved change{unsaved === 1 ? '' : 's'}
               </span>
             )}
-            <Button size="sm" variant="primary" disabled={busy} onClick={save}><Save className="w-3.5 h-3.5 mr-1" /> Save goals</Button>
+            <Button size="sm" variant="primary" disabled={busy || (overCap && period === 0)} onClick={save}><Save className="w-3.5 h-3.5 mr-1" /> Save targets</Button>
           </div>
         ) : (
           <span className="text-[11px] text-on-surface-variant">
-            {data?.locked ? 'Month closed: goals are locked.' : 'Read only - goals are set by your Team Leader or the admin.'}
+            {data?.locked ? 'Month closed: targets are locked.' : 'Read only - your target is assigned by your Team Leader (or the admin).'}
           </span>
         )}
       </div>
@@ -308,12 +326,26 @@ export function GoalsPanel({ month, employeeId, onSaved }: Props) {
                     <td className="px-2 py-2 text-right">{formatMoney(periodTotals.collAch)} ({pct(livePct(String(periodTotals.collAch), periodTotals.collGoal))})</td>
                     {period === 0 && <td />}
                   </tr>
+                  {cap && capLeft && period === 0 && (
+                    <tr className="font-semibold" data-testid="goals-cap-left">
+                      <td className="px-2 py-2">{cap.label} · unallocated</td>
+                      {([capLeft.sales, capLeft.current, capLeft.old]).map((v, i) => (
+                        <td key={i} className={`px-2 py-2 text-right ${v < 0 ? 'text-error' : 'text-amber-700'}`}>
+                          {v < 0 ? `over by ${formatMoney(-v)}` : formatMoney(v)}
+                        </td>
+                      ))}
+                      <td colSpan={3} />
+                    </tr>
+                  )}
                 </tfoot>
               )}
             </table>
           </div>
+          {overCap && period === 0 && (
+            <p className="text-xs text-error" role="alert">The field officers' targets add up to more than {cap?.label.toLowerCase()}. Lower them before saving.</p>
+          )}
           <p className="text-[11px] text-on-surface-variant">
-            Choose the whole month or any week, then type the goals for each officer and save. Weeks are optional; you can
+            Choose the whole month or any week, then type the targets for each officer and save. Weeks are optional; you can
             also open one officer above to see his month and all weeks together.
           </p>
         </div>

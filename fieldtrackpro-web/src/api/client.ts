@@ -1608,6 +1608,19 @@ export class ApiClient {
     return this.request(`/api/v1/targets/suggest-outlets?employee_id=${employeeId}&month=${month}`);
   }
 
+  /** 3.5 planning hierarchy: role-based view (company / Team Leader / FOS). */
+  async getTargetPlan(month: string): Promise<import('../types').TargetPlan> {
+    return this.request(`/api/v1/targets/plan?month=${encodeURIComponent(month)}`);
+  }
+
+  async saveCompanyTarget(body: import('../types').PlanAmounts & { month: string; notes?: string | null }): Promise<{ id: string }> {
+    return this.request('/api/v1/targets/company', { method: 'PUT', body: JSON.stringify(body) });
+  }
+
+  async saveTeamLeaderTarget(teamLeaderId: string, body: import('../types').PlanAmounts & { month: string; notes?: string | null }): Promise<{ id: string }> {
+    return this.request(`/api/v1/targets/team-leaders/${teamLeaderId}`, { method: 'PUT', body: JSON.stringify(body) });
+  }
+
   async getTargetTeam(): Promise<Array<{ employee_id: string; full_name: string; employee_code?: string | null; is_team_leader: boolean; reports_to_employee_id?: string | null }>> {
     return this.request('/api/v1/targets/team');
   }

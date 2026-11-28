@@ -4,13 +4,14 @@ import { AlertTriangle, Plus, Save, Trash2, Users } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { isAdmin as isAdminUser } from '../utils/roles';
-import type { Employee, TargetList, TargetRow, TargetSummary } from '../types';
+import type { Employee, TargetList, TargetPlan, TargetRow, TargetSummary } from '../types';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { ErrorBanner } from '../components/ui/ErrorBanner';
 import { TargetOverview } from '../components/targets/TargetOverview';
 import { GoalsPanel } from '../components/targets/GoalsPanel';
+import { PlanningHierarchy } from '../components/targets/PlanningHierarchy';
 import { formatMoney } from '../utils/money';
 import { istToday } from '../utils/ist';
 
@@ -42,9 +43,11 @@ const toDraft = (r: TargetRow): Draft => ({
 });
 
 /**
- * Release 3.5: Monthly Planning › Targets. Party / outlet-wise Sales, Current-collection and Old-outstanding targets
- * per FOS and month, with live achievement from Tally. Admins plan for anyone, Team Leaders for their team, a FOS
- * reads their own.
+ * Release 3.5: Monthly Planning › Targets - the planning hierarchy Admin -> Team Leader -> FOS -> Outlet.
+ *   Admin        sets the company target and assigns it to Team Leaders (PlanningHierarchy); monitors everything
+ *   Team Leader  splits his assigned target among his FOS (GoalsPanel, capped by his target)
+ *   FOS          splits his own target across his outlets (the party-wise grid); "still to plan" = what is left
+ * Actual sales / collections always come from Tally.
  */
 export const MonthlyTargetsPage: React.FC = () => {
   const { user } = useAuth();
@@ -60,6 +63,8 @@ export const MonthlyTargetsPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showTeam, setShowTeam] = useState(false);
+  const [plan, setPlan] = useState<TargetPlan | null>(null);
+  const [planKey, setPlanKey] = useState(0);
 
   const setParam = (k: string, v: string) =>
     setParams((prev) => {
@@ -94,6 +99,7 @@ export const MonthlyTargetsPage: React.FC = () => {
       setList(l);
       setSummary(s);
       setDrafts(l.rows.map(toDraft));
+      apiClient.getTargetPlan(month).then(setPlan).catch(() => setPlan(null));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load targets');
     }
@@ -102,14 +108,30 @@ export const MonthlyTargetsPage: React.FC = () => {
   useEffect(() => { void loadPeople(); }, [loadPeople]);
   useEffect(() => { void load(); }, [load]);
 
-  const canEdit = !!list?.can_edit && !!fos;
-  const planFor = people.filter((p) => admin || p.reportsTo || !p.isLead);
+  // Whose outlet plan the grid shows: the FOS picked above, or the signed-in FOS himself.
+  const planEmp = fos || (list?.viewer === 'FOS' ? plan?.me?.employee_id || '' : '');
+  const canEdit = !!list?.can_edit && !!planEmp;
+  const planFor = people.filter((p) => !p.isLead);
+  // The FOS target the grid is capped by (live "still to plan" while typing).
+  const fosTarget = useMemo(() => {
+    if (!plan || !planEmp) return null;
+    const all = [...(plan.me ? [plan.me] : []), ...plan.teams.flatMap((t) => t.fos), ...(plan.direct_fos || [])];
+    return all.find((f) => f.employee_id === planEmp) || null;
+  }, [plan, planEmp]);
+  const goalsCap = useMemo(() => {
+    if (!plan || fos) return null;
+    if (plan.viewer === 'TEAM_LEADER' && plan.teams[0]?.set) {
+      const t = plan.teams[0];
+      return { label: 'Your team target', sales: Number(t.sales_target), current: Number(t.current_collection_target), old: Number(t.old_outstanding_collection_target) };
+    }
+    return null;
+  }, [plan, fos]);
 
   const addSuggestions = async () => {
-    if (!fos) return;
+    if (!planEmp) return;
     setBusy(true);
     try {
-      const sug = await apiClient.suggestTargetOutlets(fos, month);
+      const sug = await apiClient.suggestTargetOutlets(planEmp, month);
       const have = new Set(drafts.map((d) => d.customer_id));
       setDrafts([...drafts, ...sug.filter((x) => !have.has(x.customer_id)).map((x) => ({
         customer_id: x.customer_id, outlet_name: `${x.outlet_name}${x.outlet_code ? ` (${x.outlet_code})` : ''}`,
@@ -129,12 +151,13 @@ export const MonthlyTargetsPage: React.FC = () => {
     try {
       const rows = drafts.filter((d) => d.id || Number(d.sales_target) || Number(d.current_collection_target) || Number(d.old_outstanding_collection_target));
       const res = await apiClient.saveTargetsBulk(rows.map((d) => ({
-        month, employee_id: fos, customer_id: d.customer_id, sales_target: d.sales_target || '0',
+        month, employee_id: planEmp, customer_id: d.customer_id, sales_target: d.sales_target || '0',
         current_collection_target: d.current_collection_target || '0',
         old_outstanding_collection_target: d.old_outstanding_collection_target || '0',
       })));
       setNotice(`Saved ${res.saved} targets.`);
       await load();
+      setPlanKey((k) => k + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save');
     } finally {
@@ -162,10 +185,20 @@ export const MonthlyTargetsPage: React.FC = () => {
     setDrafts(drafts.map((x) => (x === d ? { ...x, [k]: v.replace(/[^0-9.]/g, '') } : x)));
 
   const draftTotal = useMemo(() => drafts.reduce((s, d) => s + Number(d.current_collection_target || 0) + Number(d.old_outstanding_collection_target || 0), 0), [drafts]);
+  const draftSales = useMemo(() => drafts.reduce((s, d) => s + Number(d.sales_target || 0), 0), [drafts]);
+  const draftCur = useMemo(() => drafts.reduce((s, d) => s + Number(d.current_collection_target || 0), 0), [drafts]);
+  const draftOld = useMemo(() => drafts.reduce((s, d) => s + Number(d.old_outstanding_collection_target || 0), 0), [drafts]);
+  // Live "still to plan": the FOS target minus what is typed in the grid (sales / current / old separately).
+  const left = fosTarget?.target.set ? {
+    sales: Number(fosTarget.target.sales_goal) - draftSales,
+    current: Number(fosTarget.target.current_collection_goal) - draftCur,
+    old: Number(fosTarget.target.old_outstanding_collection_goal) - draftOld,
+  } : null;
+  const overPlan = !!left && (left.sales < 0 || left.current < 0 || left.old < 0);
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Monthly Targets" subtitle="Monthly / weekly goals per field officer, party-wise targets to reach them, and achievement from Tally" />
+      <PageHeader title="Monthly Targets" subtitle="Company → Team Leader → field officer → outlet targets, with actual sales and collections from Tally" />
 
       <Card variant="flat">
         <div className="flex flex-wrap items-end gap-3">
@@ -225,25 +258,53 @@ export const MonthlyTargetsPage: React.FC = () => {
         </Card>
       )}
 
-      <GoalsPanel month={month} employeeId={fos} onSaved={() => void load()} />
+      {!fos && <PlanningHierarchy month={month} refreshKey={planKey} onLoaded={setPlan} onSaved={() => void load()} />}
+
+      {list?.viewer !== 'FOS' && (
+        <GoalsPanel month={month} employeeId={fos} cap={goalsCap}
+                    onSaved={() => { void load(); setPlanKey((k) => k + 1); }} />
+      )}
+      {list?.viewer === 'FOS' && <GoalsPanel month={month} employeeId="" />}
 
       <TargetOverview summary={summary} showFosTable={!fos && summary?.scope !== 'FOS'} />
 
-      {(fos || list?.viewer === 'FOS') && (
+      {planEmp && (
         <Card className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-headline-sm text-sm font-bold text-primary">Party-wise targets</h3>
+            <h3 className="font-headline-sm text-sm font-bold text-primary">
+              {list?.viewer === 'FOS' ? 'Split my target across my outlets' : `Outlet plan${fosTarget?.employee_name ? ` of ${fosTarget.employee_name}` : ''}`}
+            </h3>
             {canEdit ? (
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" disabled={busy} onClick={addSuggestions}><Plus className="w-3.5 h-3.5 mr-1" /> Add assigned outlets</Button>
-                <Button size="sm" variant="primary" disabled={busy} onClick={save}><Save className="w-3.5 h-3.5 mr-1" /> Save targets</Button>
+                <Button size="sm" variant="primary" disabled={busy || overPlan} onClick={save}><Save className="w-3.5 h-3.5 mr-1" /> Save targets</Button>
               </div>
             ) : (
               <span className="text-[11px] text-on-surface-variant">
-                {list?.locked ? 'Month closed: targets are locked.' : 'Read only - targets are set by your Team Leader or the admin.'}
+                {list?.locked ? 'Month closed: targets are locked.'
+                  : list?.viewer === 'FOS' ? 'Past month: only an admin can revise it.'
+                  : 'Read only - outlet targets are planned by the field officer himself.'}
               </span>
             )}
           </div>
+          {fosTarget && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs" data-testid="outlet-still-to-plan">
+              {!fosTarget.target.set ? (
+                <p className="text-on-surface-variant md:col-span-3">No monthly target assigned yet - outlet targets can be planned once the Team Leader assigns one.</p>
+              ) : ([
+                ['Sales', Number(fosTarget.target.sales_goal), left!.sales],
+                ['Current collection', Number(fosTarget.target.current_collection_goal), left!.current],
+                ['Old outstanding', Number(fosTarget.target.old_outstanding_collection_goal), left!.old],
+              ] as const).map(([k, t, l]) => (
+                <div key={k} className="rounded-lg border border-outline-variant p-2">
+                  <div className="font-semibold">{k}: target {formatMoney(t)}</div>
+                  <div className={l < 0 ? 'text-error font-semibold' : l > 0 ? 'text-amber-700' : 'text-emerald-700 font-semibold'}>
+                    {l < 0 ? `Over by ${formatMoney(-l)}` : l > 0 ? `Still to plan ${formatMoney(l)}` : 'Fully planned'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-xs" data-testid="targets-grid">
               <thead className="bg-surface-container-low text-[10px] uppercase tracking-wider text-on-surface-variant">
