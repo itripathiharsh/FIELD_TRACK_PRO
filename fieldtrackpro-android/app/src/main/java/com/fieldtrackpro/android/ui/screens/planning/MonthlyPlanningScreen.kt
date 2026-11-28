@@ -273,7 +273,7 @@ fun MonthlyPlanContent(
                 }
                 else -> {
                     SummaryCard(ui)
-                    ui.targets?.takeIf { it.totals.targets > 0 }?.let { TargetsCard(it) }
+                    ui.targets?.takeIf { it.totals.targets > 0 || (it.goals?.fosWithGoal ?: 0) > 0 }?.let { TargetsCard(it) }
                     FilterRow(ui.selectedFilter, ui.calendarView, onFilter, onToggleCalendar)
                     if (ui.calendarView) {
                         CalendarGrid(ui, onSelectDate)
@@ -792,6 +792,13 @@ internal fun TargetsCard(summary: com.fieldtrackpro.android.data.model.TargetSum
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("My targets", fontFamily = LeagueSpartanFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = BrandNavy)
+            summary.goals?.takeIf { it.fosWithGoal > 0 }?.let { g ->
+                Text("Monthly goal (set by your Team Leader)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
+                val salesPctText = g.salesPct?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "-"
+                val collPctText = g.collectionPct?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "-"
+                Text("Sales " + rupees(g.salesAchieved) + " of " + rupees(g.salesGoal) + " · " + salesPctText, fontSize = 12.sp, color = TextSecondary)
+                Text("Collection " + rupees(g.collectionAchieved) + " of " + rupees(g.collectionGoal) + " · " + collPctText, fontSize = 12.sp, color = TextSecondary)
+            }
             listOf(
                 Triple("Sales", t.salesPct, listOf(t.salesTarget, t.salesAchieved, t.salesRemaining)),
                 Triple("Collection", t.collectionPct, listOf(t.collectionTarget, t.collectionAchieved, t.collectionRemaining))
