@@ -43,7 +43,7 @@ export const SystemAlertBanner: React.FC<{ pollMs?: number }> = ({ pollMs = 120_
         {isCritical ? <AlertOctagon className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
         <span className="truncate">
           <span className="font-semibold">
-            {critical.length > 0 ? `${critical.length} critical` : ''}
+            {critical.length > 0 ? `${critical.length} urgent` : ''}
             {critical.length > 0 && open.length > critical.length ? ', ' : ''}
             {open.length > critical.length ? `${open.length - critical.length} warning` : ''}
             :

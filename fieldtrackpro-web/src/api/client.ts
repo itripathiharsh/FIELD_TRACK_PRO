@@ -2039,6 +2039,15 @@ export class ApiClient {
 
   /** Generic loader used by the Reports page: the same (report, params) pair is later used for the export. */
   /** Brands to offer in the Dashboard / Reports brand filter (brands with Tally records + 'Unattributed'). */
+  /** 3.5 Statistics & Analytics: the figures behind the business charts for the chosen months. */
+  async getAnalytics(p: { months: string[]; brand?: string; zoneId?: string; includeInactiveBrands?: boolean }): Promise<import('../types').AnalyticsData> {
+    const q = new URLSearchParams({ months: p.months.join(',') });
+    if (p.brand) q.set('brand', p.brand);
+    if (p.zoneId) q.set('zone_id', p.zoneId);
+    if (p.includeInactiveBrands) q.set('include_inactive_brands', 'true');
+    return this.request(`/api/v1/reports/analytics?${q.toString()}`);
+  }
+
   async getBrandFilterOptions(includeInactive = false): Promise<import('../utils/biFilters').BrandFilterOption[]> {
     return this.request(`/api/v1/brands/filter-options${includeInactive ? '?include_inactive_brands=true' : ''}`);
   }

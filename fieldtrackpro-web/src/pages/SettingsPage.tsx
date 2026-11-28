@@ -248,7 +248,7 @@ export const SettingsPage: React.FC = () => {
     { id: 'data_import', label: 'Data & Ingestion', icon: FileSpreadsheet },
     { id: 'integrations', label: 'Integrations & ERP', icon: Layers },
     { id: 'notifications', label: 'Notifications', icon: Bell },
-    { id: 'diagnostics', label: 'System Diagnostics', icon: Activity },
+    { id: 'diagnostics', label: 'Connection Check', icon: Activity },
   ];
 
   return (
@@ -1571,10 +1571,10 @@ export const SettingsPage: React.FC = () => {
               </div>
               <div>
                 <h3 className="font-headline-sm text-lg font-bold text-primary tracking-tight">
-                  Notification Channels &amp; Field Alerts
+                  Notifications
                 </h3>
                 <p className="font-caption text-xs text-on-surface-variant">
-                  Push dispatch channels and cellular CUG directory
+                  How FieldTrack reaches staff and admins
                 </p>
               </div>
             </div>
@@ -1584,25 +1584,26 @@ export const SettingsPage: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-space-4">
             <div className="p-space-4 bg-surface-container-low rounded-xl border border-surface-container-highest">
               <dt className="font-headline-sm text-xs uppercase font-bold text-secondary mb-space-1 tracking-wider">
-                Firebase Cloud Messaging (FCM)
+                Phone notifications
               </dt>
               <dd className="font-headline-sm text-base font-bold text-on-surface">
-                Schema Ready • Pending Project Key
+                Not switched on yet
               </dd>
               <p className="font-caption text-xs text-on-surface-variant mt-1">
-                Mobile push device registry active in PostgreSQL database schema. Live dispatch triggers activate upon setting production Firebase service key.
+                The app is ready to send alerts to phones. They start once your IT support adds the phone-notification key
+                (Firebase) on the server. Until then, notifications appear in the bell at the top of the page.
               </p>
             </div>
 
             <div className="p-space-4 bg-surface-container-low rounded-xl border border-surface-container-highest">
               <dt className="font-headline-sm text-xs uppercase font-bold text-secondary mb-space-1 tracking-wider">
-                CUG Telephony Directory
+                Company phone numbers (CUG)
               </dt>
               <dd className="font-headline-sm text-base font-bold text-on-surface">
-                Active Roster (9839011001 – 9839011030)
+                9839011001 – 9839011030
               </dd>
               <p className="font-caption text-xs text-on-surface-variant mt-1">
-                Direct calling and SMS coordination mapped to verified employee CUG mobile numbers.
+                Calls and SMS to staff use their company mobile numbers.
               </p>
             </div>
           </div>
@@ -1619,10 +1620,10 @@ export const SettingsPage: React.FC = () => {
               </div>
               <div>
                 <h3 className="font-headline-sm text-lg font-bold text-primary tracking-tight">
-                  System Diagnostics &amp; Telemetry Health
+                  Connection check
                 </h3>
                 <p className="font-caption text-xs text-on-surface-variant">
-                  Live backend API connectivity and environment telemetry
+                  Can this website reach the FieldTrack server right now?
                 </p>
               </div>
             </div>
@@ -1632,12 +1633,12 @@ export const SettingsPage: React.FC = () => {
               )}
               {health === 'online' && (
                 <span className="font-headline-sm text-xs font-bold text-emerald-700 bg-emerald-500/10 border border-emerald-300 px-3 py-1 rounded-lg flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" /> System Healthy
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Connected
                 </span>
               )}
               {health === 'offline' && (
                 <span className="font-headline-sm text-xs font-bold text-error bg-error/10 border border-error/20 px-3 py-1 rounded-lg flex items-center gap-1.5">
-                  <XCircle className="w-4 h-4 text-error" /> Service Offline
+                  <XCircle className="w-4 h-4 text-error" /> Not connected
                 </span>
               )}
             </div>
@@ -1646,7 +1647,7 @@ export const SettingsPage: React.FC = () => {
           <dl className="grid grid-cols-1 md:grid-cols-2 gap-space-4">
             <div className="p-space-4 bg-surface-container-low rounded-xl border border-surface-container-highest">
               <dt className="font-headline-sm text-xs uppercase font-bold text-secondary mb-space-1 tracking-wider">
-                API Base URL
+                Server address
               </dt>
               <dd className="font-mono text-xs text-primary font-bold break-all bg-surface-container-high px-2.5 py-1.5 rounded-lg border border-surface-container-highest">
                 {ENV.API_BASE_URL}
@@ -1655,7 +1656,7 @@ export const SettingsPage: React.FC = () => {
 
             <div className="p-space-4 bg-surface-container-low rounded-xl border border-surface-container-highest">
               <dt className="font-headline-sm text-xs uppercase font-bold text-secondary mb-space-1 tracking-wider">
-                Deployment Environment
+                Version in use
               </dt>
               <dd className="font-mono text-xs text-primary font-bold uppercase bg-surface-container-high px-2.5 py-1.5 rounded-lg border border-surface-container-highest inline-block">
                 {ENV.APP_ENV}
@@ -1664,7 +1665,7 @@ export const SettingsPage: React.FC = () => {
 
             <div className="p-space-4 bg-surface-container-low rounded-xl border border-surface-container-highest md:col-span-2">
               <dt className="font-headline-sm text-xs uppercase font-bold text-secondary mb-space-1 tracking-wider">
-                Health Probe Status
+                Server reply
               </dt>
               <dd className="flex items-center gap-space-2 font-mono text-xs">
                 {health === 'online' ? (
@@ -1673,7 +1674,7 @@ export const SettingsPage: React.FC = () => {
                   </span>
                 ) : (
                   <span className="text-error font-semibold bg-error/10 px-2.5 py-1.5 rounded-lg border border-error/20">
-                    {healthDetail || 'Backend unreachable'}
+                    {healthDetail || 'The server did not answer'}
                   </span>
                 )}
               </dd>
@@ -1681,7 +1682,7 @@ export const SettingsPage: React.FC = () => {
           </dl>
 
           <p className="font-caption text-xs text-on-surface-variant">
-            Configuration parameters are resolved at service startup and verified against live API telemetry.
+            For a full list of what is working and what needs attention, open System Health in the menu.
           </p>
         </Card>
       )}

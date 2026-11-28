@@ -162,14 +162,13 @@ describe('Routing - employee (RBAC guards)', () => {
     expect(screen.queryByText('Territories')).not.toBeInTheDocument();
     expect(screen.queryByText('Geo Logs')).not.toBeInTheDocument();
     expect(screen.queryByText('Media Vault')).not.toBeInTheDocument();
-    // Requirement Forms is the template-management area - employees work
-    // with forms through their assigned visit, not this nav item.
+    // Requirement Forms was removed from the product (3.5): no one sees it.
     expect(screen.queryByText('Requirement Forms')).not.toBeInTheDocument();
     // ...but the routes they DO own remain available.
     expect(screen.getByText('Visits')).toBeInTheDocument();
   });
 
-  it.each(['/customers', '/employees', '/territories', '/settings', '/forms', '/payments', '/reports'])(
+  it.each(['/customers', '/employees', '/territories', '/settings', '/payments', '/reports'])(
     'shows a not-authorized page for admin-only route %s',
     async (route) => {
       mockApi({

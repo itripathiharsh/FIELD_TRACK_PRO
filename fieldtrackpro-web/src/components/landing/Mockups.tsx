@@ -5,7 +5,6 @@ import {
   CalendarDays,
   ClipboardCheck,
   ClipboardList,
-  FileText,
   IndianRupee,
   LayoutDashboard,
   ListChecks,
@@ -37,7 +36,6 @@ const NAV: { icon: React.ElementType; label: string }[] = [
   { icon: UserCog, label: 'Ad-hoc Review' },
   { icon: MapIcon, label: 'Map' },
   { icon: ClipboardList, label: 'Customer Requirements' },
-  { icon: FileText, label: 'Requirement Forms' },
   { icon: IndianRupee, label: 'Payment Collections' },
   { icon: BarChart3, label: 'Reports & Collections' },
 ];

@@ -8,14 +8,28 @@ import { formatIstDateTime } from '../utils/date';
 import type { CheckStatus, MonitoringCheck, MonitoringStatus, SystemAlert } from '../types';
 
 const CATEGORY_LABELS: Record<string, string> = {
-  backend: 'Backend API',
-  database: 'Database',
-  tally: 'Tally agent',
-  backup: 'Nightly backup',
-  disk: 'Disk',
+  backend: 'App availability',
+  database: 'Saving and loading data',
+  tally: 'Tally connection',
+  backup: 'Data backup',
+  disk: 'Server storage',
   uploads: 'Photo uploads',
-  visits: 'Visits & workdays',
-  monitoring: 'Monitoring',
+  visits: 'Visits and working days',
+  monitoring: 'The checks themselves',
+};
+
+/** The exact technical text, kept for whoever maintains the server - hidden unless opened. */
+const ItDetails: React.FC<{ details?: Record<string, unknown> | null }> = ({ details }) => {
+  const technical = typeof details?.technical === 'string' ? details.technical : null;
+  const it = typeof details?.it_support === 'string' ? details.it_support : null;
+  if (!technical && !it) return null;
+  return (
+    <details className="mt-1.5 text-[11px] opacity-80">
+      <summary className="cursor-pointer select-none">Details for IT support</summary>
+      {technical && <p className="mt-1 font-mono break-words">{technical}</p>}
+      {it && <p className="mt-1 font-mono break-words">{it}</p>}
+    </details>
+  );
 };
 
 const statusStyle: Record<CheckStatus, string> = {
@@ -45,7 +59,7 @@ const AlertCard: React.FC<{ alert: SystemAlert; onAck?: (id: string) => void; bu
           <div className="min-w-0">
             <p className="font-semibold text-sm">
               <span className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${critical ? 'bg-rose-600 text-white' : 'bg-amber-500 text-white'}`}>
-                {alert.severity === 'CRITICAL' ? 'Critical' : 'Warning'}
+                {alert.severity === 'CRITICAL' ? 'Urgent' : 'Warning'}
               </span>
               {alert.title}
             </p>
@@ -54,19 +68,20 @@ const AlertCard: React.FC<{ alert: SystemAlert; onAck?: (id: string) => void; bu
               <p className="mt-2 text-xs"><span className="font-semibold">What to do: </span>{alert.action}</p>
             )}
             <p className="mt-2 text-[11px] opacity-80">
-              First seen {formatIstDateTime(alert.first_seen_at)} · last seen {formatIstDateTime(alert.last_seen_at)}
+              Started {formatIstDateTime(alert.first_seen_at)} · still seen {formatIstDateTime(alert.last_seen_at)}
               {alert.occurrences > 1 ? ` · seen in ${alert.occurrences} checks` : ''}
-              {alert.status === 'ACKNOWLEDGED' && alert.acknowledged_at ? ` · acknowledged ${formatIstDateTime(alert.acknowledged_at)}` : ''}
-              {alert.resolved_at ? ` · resolved ${formatIstDateTime(alert.resolved_at)}` : ''}
+              {alert.status === 'ACKNOWLEDGED' && alert.acknowledged_at ? ` · marked as seen ${formatIstDateTime(alert.acknowledged_at)}` : ''}
+              {alert.resolved_at ? ` · fixed ${formatIstDateTime(alert.resolved_at)}` : ''}
             </p>
+            <ItDetails details={alert.details} />
           </div>
         </div>
         {alert.status === 'OPEN' && onAck && (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => onAck(alert.id)}>
-            Acknowledge
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onAck(alert.id)} title="Stops repeat reminders for this problem">
+            Mark as seen
           </Button>
         )}
-        {alert.status === 'ACKNOWLEDGED' && <span className="text-[11px] font-semibold whitespace-nowrap">Acknowledged</span>}
+        {alert.status === 'ACKNOWLEDGED' && <span className="text-[11px] font-semibold whitespace-nowrap">Seen</span>}
       </div>
     </li>
   );
@@ -109,7 +124,7 @@ export const SystemHealthPage: React.FC = () => {
       const updated = await apiClient.acknowledgeSystemAlert(id);
       setActive((prev) => prev.map((a) => (a.id === id ? updated : a)));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not acknowledge the alert.');
+      setError(e instanceof Error ? e.message : 'Could not mark the alert as seen.');
     } finally {
       setAckBusy(null);
     }
@@ -127,7 +142,7 @@ export const SystemHealthPage: React.FC = () => {
     <div>
       <PageHeader
         title="System Health"
-        subtitle="Backend, database, Tally agent, backups, disk, photo uploads and stale visits. Checked every 5 minutes."
+        subtitle="Is everything working? FieldTrack checks itself every 5 minutes and lists anything that needs attention."
         actions={
           <Button variant="outline" onClick={() => void load(true)} disabled={loading}>
             <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} /> Check now
@@ -143,9 +158,9 @@ export const SystemHealthPage: React.FC = () => {
         >
           <div className="flex items-center gap-2 font-semibold">
             <StatusIcon status={status.overall} />
-            {status.overall === 'OK' ? 'All systems normal' : `${status.open_critical} critical, ${status.open_warning} warning`}
+            {status.overall === 'OK' ? 'Everything is working normally' : `${status.open_critical} urgent, ${status.open_warning} warning`}
           </div>
-          <p className="mt-1 text-xs opacity-80">Last check: {status.checked_at ? formatIstDateTime(status.checked_at) : 'not yet run'}</p>
+          <p className="mt-1 text-xs opacity-80">Last checked: {status.checked_at ? formatIstDateTime(status.checked_at) : 'not yet'}</p>
         </div>
       )}
 
@@ -153,17 +168,17 @@ export const SystemHealthPage: React.FC = () => {
         <div data-testid="push-not-configured" className="mb-space-4 flex items-start gap-2 rounded-lg border border-outline-variant bg-surface-container-low px-4 py-3 text-xs text-on-surface-variant">
           <BellOff className="w-4 h-4 shrink-0 mt-0.5" />
           <span>
-            Phone push notifications are <span className="font-semibold">not configured</span> (no Firebase credentials on the server).
-            Alerts appear here and in the notification bell only. An outage of the whole server cannot raise an alert here;
-            it is reported once the server is back.
+            Alerts are <span className="font-semibold">not sent to phones</span> yet (phone notifications are not configured). You see
+            them here and in the bell at the top. If the whole app is down, nothing can warn you at that moment; the outage is
+            listed here once the app is back.
           </span>
         </div>
       )}
 
       <section className="mb-space-6">
-        <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-rose-700">Critical ({critical.length})</h2>
+        <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-rose-700">Urgent ({critical.length})</h2>
         {critical.length === 0 ? (
-          <p className="text-sm text-on-surface-variant">No critical alerts.</p>
+          <p className="text-sm text-on-surface-variant">Nothing urgent.</p>
         ) : (
           <ul className="space-y-3">{critical.map((a) => <AlertCard key={a.id} alert={a} onAck={acknowledge} busy={ackBusy === a.id} />)}</ul>
         )}
@@ -172,14 +187,14 @@ export const SystemHealthPage: React.FC = () => {
       <section className="mb-space-6">
         <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-amber-700">Warnings ({warnings.length})</h2>
         {warnings.length === 0 ? (
-          <p className="text-sm text-on-surface-variant">No warnings.</p>
+          <p className="text-sm text-on-surface-variant">Nothing to check.</p>
         ) : (
           <ul className="space-y-3">{warnings.map((a) => <AlertCard key={a.id} alert={a} onAck={acknowledge} busy={ackBusy === a.id} />)}</ul>
         )}
       </section>
 
       <section className="mb-space-6">
-        <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-on-surface-variant">Checks</h2>
+        <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-on-surface-variant">What is checked</h2>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {Object.entries(checksByCategory).map(([cat, checks]) => (
             <div key={cat} className="rounded-lg border border-outline-variant bg-surface p-3">
@@ -189,6 +204,7 @@ export const SystemHealthPage: React.FC = () => {
                   <li key={c.key} data-testid={`check-${c.key}`} className={`rounded border px-2 py-1.5 text-xs ${statusStyle[c.status]}`}>
                     <div className="flex items-center gap-1.5 font-semibold"><StatusIcon status={c.status} />{c.title}</div>
                     <p className="mt-0.5">{c.message}</p>
+                    <ItDetails details={c.details} />
                   </li>
                 ))}
               </ul>
@@ -200,7 +216,7 @@ export const SystemHealthPage: React.FC = () => {
       {resolved.length > 0 && (
         <details className="mb-space-6">
           <summary className="cursor-pointer text-sm font-bold uppercase tracking-wide text-on-surface-variant">
-            Recently resolved ({resolved.length})
+            Recently fixed ({resolved.length})
           </summary>
           <ul className="mt-3 space-y-2">{resolved.map((a) => <AlertCard key={a.id} alert={a} />)}</ul>
         </details>

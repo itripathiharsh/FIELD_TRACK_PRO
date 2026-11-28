@@ -25,13 +25,8 @@ const VisitDetailsPage = lazy(() => import('./pages/VisitDetailsPage').then((m) 
 const AdhocReviewPage = lazy(() => import('./pages/AdhocReviewPage').then((m) => ({ default: m.AdhocReviewPage })));
 const MonthlyVisitPlanningPage = lazy(() => import('./pages/MonthlyVisitPlanningPage').then((m) => ({ default: m.MonthlyVisitPlanningPage })));
 const AdminVisitPlanningPage = lazy(() => import('./pages/AdminVisitPlanningPage').then((m) => ({ default: m.AdminVisitPlanningPage })));
-const FormsPage = lazy(() => import('./pages/FormsPage').then((m) => ({ default: m.FormsPage })));
-const FormBuilderPage = lazy(() => import('./pages/FormBuilderPage').then((m) => ({ default: m.FormBuilderPage })));
-const FormPreviewPage = lazy(() => import('./pages/FormPreviewPage').then((m) => ({ default: m.FormPreviewPage })));
-const FormSubmissionsPage = lazy(() => import('./pages/FormSubmissionsPage').then((m) => ({ default: m.FormSubmissionsPage })));
-const FormSubmissionDetailPage = lazy(() => import('./pages/FormSubmissionDetailPage').then((m) => ({ default: m.FormSubmissionDetailPage })));
-const FormFillPage = lazy(() => import('./pages/FormFillPage').then((m) => ({ default: m.FormFillPage })));
 const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const MapPage = lazy(() => import('./pages/MapPage').then((m) => ({ default: m.MapPage })));
@@ -87,14 +82,8 @@ function ProtectedApp() {
           {/* P2-E: standalone Media Vault removed - media now lives only where it
               was created (Visit → Media/Orders, Payment → Proof, Form → Attachments).
               An old bookmark to /media falls through to the wildcard route below. */}
-          <Route path="/forms" element={<AdminRoute><FormsPage /></AdminRoute>} />
-          <Route path="/forms/new" element={<AdminRoute><FormBuilderPage /></AdminRoute>} />
-          <Route path="/forms/:id/edit" element={<AdminRoute><FormBuilderPage /></AdminRoute>} />
-          <Route path="/forms/:id/preview" element={<AdminRoute><FormPreviewPage /></AdminRoute>} />
-          <Route path="/forms/:id/submissions" element={<AdminRoute><FormSubmissionsPage /></AdminRoute>} />
-          <Route path="/forms/:id/submissions/:submissionId" element={<AdminRoute><FormSubmissionDetailPage /></AdminRoute>} />
-          <Route path="/visits/:visitId/forms/:formId" element={<FormFillPage />} />
           <Route path="/reports" element={<FinanceRoute><ReportsPage /></FinanceRoute>} />
+          <Route path="/analytics" element={<FinanceRoute><AnalyticsPage /></FinanceRoute>} />
           <Route path="/collections" element={<Navigate to="/reports?tab=collections_workbench" replace />} />
           <Route path="/payments" element={<AdminRoute><PaymentReviewPage /></AdminRoute>} />
           <Route path="/requirements" element={<AdminRoute><RequirementsPage /></AdminRoute>} />

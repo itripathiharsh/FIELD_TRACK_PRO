@@ -62,16 +62,16 @@ describe('SystemHealthPage', () => {
     renderWithProviders(<SystemHealthPage />);
     const crit = await screen.findByTestId('alert-tally_agent_heartbeat');
     expect(crit.className).toMatch(/rose/);
-    expect(within(crit).getByText('Critical')).toBeInTheDocument();
+    expect(within(crit).getByText('Urgent')).toBeInTheDocument();
     expect(within(crit).getByText(/TSplus/)).toBeInTheDocument();
     expect(within(crit).getByText(/seen in 4 checks/)).toBeInTheDocument();
     const warn = screen.getByTestId('alert-stale_visits');
     expect(warn.className).toMatch(/amber/);
-    expect(screen.getByText('Critical (1)')).toBeInTheDocument();
+    expect(screen.getByText('Urgent (1)')).toBeInTheDocument();
     expect(screen.getByText('Warnings (1)')).toBeInTheDocument();
-    expect(screen.getByTestId('overall-status')).toHaveTextContent('1 critical, 1 warning');
+    expect(screen.getByTestId('overall-status')).toHaveTextContent('1 urgent, 1 warning');
     expect(screen.getByTestId('check-database')).toHaveTextContent('Database reachable');
-    expect(screen.getByText(/Recently resolved \(1\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Recently fixed \(1\)/)).toBeInTheDocument();
   });
 
   it('says honestly that phone push is not configured', async () => {
@@ -83,9 +83,9 @@ describe('SystemHealthPage', () => {
     mocked(apiClient.acknowledgeSystemAlert).mockResolvedValue(alert({ status: 'ACKNOWLEDGED', acknowledged_at: '2026-11-25T10:20:00Z' }));
     renderWithProviders(<SystemHealthPage />);
     const crit = await screen.findByTestId('alert-tally_agent_heartbeat');
-    await userEvent.click(within(crit).getAllByRole('button', { name: /acknowledge/i })[0]);
+    await userEvent.click(within(crit).getAllByRole('button', { name: /mark as seen/i })[0]);
     await waitFor(() => expect(apiClient.acknowledgeSystemAlert).toHaveBeenCalledWith('a1'));
-    expect(await within(screen.getByTestId('alert-tally_agent_heartbeat')).findByText('Acknowledged', { selector: 'span' })).toBeInTheDocument();
+    expect(await within(screen.getByTestId('alert-tally_agent_heartbeat')).findByText('Seen', { selector: 'span' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /check now/i }));
     await waitFor(() => expect(apiClient.getMonitoringStatus).toHaveBeenLastCalledWith(true));
   });
@@ -108,7 +108,7 @@ describe('SystemAlertBanner', () => {
     renderWithProviders(<SystemAlertBanner pollMs={60_000} />);
     const b = await screen.findByTestId('system-alert-banner');
     expect(b.className).toMatch(/rose/);
-    expect(b).toHaveTextContent('1 critical, 1 warning');
+    expect(b).toHaveTextContent('1 urgent, 1 warning');
     expect(within(b).getByRole('link', { name: 'View' })).toHaveAttribute('href', '/system-health');
   });
 

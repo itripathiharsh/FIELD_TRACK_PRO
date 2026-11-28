@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ShieldCheck, Image as ImageIcon, MapPin, Upload, LogOut, FileSignature, ClipboardList, Eye, PlayCircle, PackagePlus, AlertOctagon, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, ShieldCheck, Image as ImageIcon, MapPin, Upload, LogOut, FileSignature, PackagePlus, AlertOctagon, ShoppingBag } from 'lucide-react';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -12,7 +12,6 @@ import { apiClient } from '../api/client';
 import {
   AccountSummary,
   Customer,
-  FormSubmission,
   GeoVerificationLog,
   Visit,
   VisitMedia,
@@ -41,7 +40,6 @@ export const VisitDetailsPage: React.FC = () => {
   const [mediaList, setMediaList] = useState<VisitMedia[]>([]);
   const [signatures, setSignatures] = useState<VisitSignature[]>([]);
   const currentSignatures = signatures.filter((sig) => sig.superseded_at === null);
-  const [formSubmissions, setFormSubmissions] = useState<FormSubmission[]>([]);
   const [account, setAccount] = useState<AccountSummary | null>(null);
   const [visitExceptions, setVisitExceptions] = useState<FieldException[]>([]);
   const [requirementForm, setRequirementForm] = useState<RequirementForm | null>(null);
@@ -86,14 +84,11 @@ export const VisitDetailsPage: React.FC = () => {
       const visitData = await apiClient.getVisitById(id);
       setVisit(visitData);
 
-      const [logs, media, cust, sigs, submissions, acct, excs, reqForm] = await Promise.all([
+      const [logs, media, cust, sigs, acct, excs, reqForm] = await Promise.all([
         apiClient.getVisitGeoLogs(id).catch(() => [] as GeoVerificationLog[]),
         apiClient.getVisitMedia(id).catch(() => [] as VisitMedia[]),
         apiClient.getCustomerById(visitData.customer_id).catch(() => null),
         apiClient.getVisitSignatures(id).catch(() => [] as VisitSignature[]),
-        // Scoped to this visit only - the form(s) actually required for it
-        // are already on visitData.required_form_id, not a global catalog.
-        apiClient.getFormSubmissions({ visit_id: id }).catch(() => [] as FormSubmission[]),
         apiClient.getCustomerAccount(visitData.customer_id).catch(() => null),
         apiClient.getFieldExceptions({ customer_id: visitData.customer_id }).catch(() => [] as FieldException[]),
         apiClient.getVisitRequirementForm(id).catch(() => null),
@@ -102,7 +97,6 @@ export const VisitDetailsPage: React.FC = () => {
       setMediaList(media);
       setCustomer(cust);
       setSignatures(sigs);
-      setFormSubmissions(submissions);
       setAccount(acct);
       setVisitExceptions(excs.filter((e) => e.visit_id === id));
       setRequirementForm(reqForm);
@@ -790,53 +784,6 @@ export const VisitDetailsPage: React.FC = () => {
             </div>
           </Card>
         )}
-
-        {/* Required Form - the ONE form template assigned to this visit
-            (Forms-as-a-Visit-workflow fix). Never a global list of every
-            published template - that was the bug: any employee opening any
-            visit used to see the same catalog of every form in the system. */}
-        <Card variant="default" className="space-y-space-4">
-          <div className="flex items-center gap-space-2 border-b border-surface-container-highest pb-space-3">
-            <ClipboardList className="w-5 h-5 text-primary" />
-            <h3 className="font-headline-sm text-base font-bold text-primary">Required Form</h3>
-          </div>
-
-          {!visit?.required_form_id ? (
-            <p className="font-caption text-xs text-on-surface-variant py-space-4 text-center">
-              No form required for this visit.
-            </p>
-          ) : (
-            (() => {
-              const submission = formSubmissions.find((s) => s.form_id === visit.required_form_id);
-              return (
-                <div className="p-space-3.5 bg-surface-container-low border border-outline-variant rounded-lg flex items-center justify-between gap-space-3">
-                  <div className="min-w-0">
-                    <p className="font-headline-sm text-sm text-primary font-bold truncate">{visit.required_form_name}</p>
-                    <p className="font-caption text-xs text-on-surface-variant">
-                      Status: {submission ? (submission.status === 'SUBMITTED' ? 'Submitted' : 'Draft') : 'Not Started'}
-                      {submission?.submitted_at ? ` · ${new Date(submission.submitted_at).toLocaleString()}` : ''}
-                    </p>
-                    {visit.required_form_status === 'ARCHIVED' && (
-                      <p className="font-caption text-xs text-secondary mt-0.5">This form has since been archived.</p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-space-2 shrink-0">
-                    {submission && <StatusBadge status={submission.status} size="sm" />}
-                    {submission?.status === 'SUBMITTED' ? (
-                      <Button variant="outline" size="sm" icon={Eye} onClick={() => navigate(`/visits/${id}/forms/${visit.required_form_id}`)}>
-                        View
-                      </Button>
-                    ) : (
-                      <Button variant="secondary" size="sm" icon={PlayCircle} onClick={() => navigate(`/visits/${id}/forms/${visit.required_form_id}`)}>
-                        {submission ? 'Continue' : 'Start Form'}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              );
-            })()
-          )}
-        </Card>
 
         {/* Signatures - only the current (non-superseded) capture per type is
             shown here; a replaced capture is kept server-side as an audit

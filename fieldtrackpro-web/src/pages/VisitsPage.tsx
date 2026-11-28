@@ -35,7 +35,6 @@ import {
   Area,
   Customer,
   Employee,
-  FormTemplateSummary,
   Territory,
   Visit,
   VisitStatus,
@@ -90,7 +89,6 @@ export const VisitsPage: React.FC = () => {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [territories, setTerritories] = useState<Territory[]>([]);
   const [areas, setAreas] = useState<Area[]>([]);
-  const [publishedForms, setPublishedForms] = useState<FormTemplateSummary[]>([]);
 
   // Search input draft state
   const [searchInput, setSearchInput] = useState(urlSearch);
@@ -102,7 +100,6 @@ export const VisitsPage: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
-  const [selectedFormId, setSelectedFormId] = useState('');
   const [scheduledAt, setScheduledAt] = useState(
     new Date(Date.now() + 86400000).toISOString().slice(0, 16),
   );
@@ -113,7 +110,6 @@ export const VisitsPage: React.FC = () => {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [bulkSelectedCustomers, setBulkSelectedCustomers] = useState<string[]>([]);
   const [bulkEmployeeId, setBulkEmployeeId] = useState('');
-  const [bulkRequiredFormId, setBulkRequiredFormId] = useState('');
   const [bulkScheduledAt, setBulkScheduledAt] = useState(
     new Date(Date.now() + 86400000).toISOString().slice(0, 16),
   );
@@ -148,10 +144,6 @@ export const VisitsPage: React.FC = () => {
     apiClient.getEmployees().then(setEmployees).catch(() => setEmployees([]));
     apiClient.getTerritories().then(setTerritories).catch(() => setTerritories([]));
     apiClient.getAreas().then(setAreas).catch(() => setAreas([]));
-    apiClient
-      .getFormTemplates({ status: 'PUBLISHED' })
-      .then(setPublishedForms)
-      .catch(() => setPublishedForms([]));
   }, [isAdmin]);
 
   // Cascading area options
@@ -329,12 +321,10 @@ export const VisitsPage: React.FC = () => {
         customer_id: selectedCustomerId,
         employee_id: selectedEmployeeId,
         scheduled_at: new Date(scheduledAt).toISOString(),
-        required_form_id: selectedFormId || null,
       });
       setIsModalOpen(false);
       setSelectedCustomerId('');
       setSelectedEmployeeId('');
-      setSelectedFormId('');
       loadVisits();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to schedule visit');
@@ -357,12 +347,10 @@ export const VisitsPage: React.FC = () => {
         customer_ids: bulkSelectedCustomers,
         employee_id: bulkEmployeeId,
         scheduled_at: new Date(bulkScheduledAt).toISOString(),
-        required_form_id: bulkRequiredFormId || null,
       });
       setIsBulkModalOpen(false);
       setBulkSelectedCustomers([]);
       setBulkEmployeeId('');
-      setBulkRequiredFormId('');
       loadVisits();
     } catch (err) {
       setBulkFormError(err instanceof Error ? err.message : 'Failed to bulk schedule visits');
@@ -963,21 +951,6 @@ export const VisitsPage: React.FC = () => {
             onChange={(e) => setScheduledAt(e.target.value)}
           />
 
-          <Select
-            id="visit-required-form"
-            label="Required Form"
-            value={selectedFormId}
-            onChange={(e) => setSelectedFormId(e.target.value)}
-            helperText="The form the employee must fill during this visit - leave unset if none is required."
-          >
-            <option value="">No form required</option>
-            {publishedForms.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </Select>
-
           <div className="pt-space-4 flex justify-end gap-space-3 border-t border-surface-container-highest mt-space-6">
             <Button type="button" variant="ghost" size="sm" onClick={() => setIsModalOpen(false)}>
               Cancel
@@ -1050,21 +1023,6 @@ export const VisitsPage: React.FC = () => {
             value={bulkScheduledAt}
             onChange={(e) => setBulkScheduledAt(e.target.value)}
           />
-
-          <Select
-            id="bulk-required-form"
-            label="Required Form"
-            value={bulkRequiredFormId}
-            onChange={(e) => setBulkRequiredFormId(e.target.value)}
-            helperText="Applied to every visit created in this batch - leave unset if none is required."
-          >
-            <option value="">No form required</option>
-            {publishedForms.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </Select>
 
           <div className="pt-space-4 flex justify-end gap-space-3 border-t border-surface-container-highest mt-space-6">
             <Button type="button" variant="ghost" size="sm" onClick={() => setIsBulkModalOpen(false)}>

@@ -2474,3 +2474,20 @@ export interface TargetPlan {
   teams: PlanTeam[]; company?: PlanLevel & { can_edit: boolean; source?: 'COMPANY' | 'TEAM_LEADER' }; direct_fos?: PlanFos[];
   can_assign_team_leaders?: boolean; me?: PlanFos | null; can_plan_outlets?: boolean; rules: string;
 }
+
+// ---- Release 3.5: Statistics & Analytics ----
+export interface AnalyticsMonth {
+  month: string; sales: string; collection: string; collection_rate: number | null;
+  active_outlets: number; invoices: number; avg_sale_per_outlet: string;
+}
+export interface AnalyticsData {
+  months: string[]; available_months: string[]; brand_scope: string;
+  totals: { sales: string; collection: string; collection_rate: number | null; outlets_with_sales: number };
+  monthly: AnalyticsMonth[];
+  brands: Array<{ brand: string; total: string; share: number | null; by_month: Record<string, string> }>;
+  zones: Array<{ zone_id: string | null; zone: string; sales: string; collection: string; collection_rate: number | null; outlets: number }>;
+  top_outlets: Array<{ customer_id: string; name: string; outlet_code?: string | null; sales: string; share: number | null; cumulative_share: number | null }>;
+  top10_share: number | null;
+  ageing: { as_of: string | null; total: string; buckets: Array<{ label: string; amount: string }> };
+  rules: string;
+}

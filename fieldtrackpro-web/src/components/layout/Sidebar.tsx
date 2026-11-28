@@ -8,8 +8,8 @@ import {
   CalendarCheck,
   CalendarDays,
   Globe2,
-  FileText,
   BarChart3,
+  PieChart,
   Settings,
   LogOut,
   ShieldCheck,
@@ -71,9 +71,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
     ] },
     { id: 'reports', title: 'Reports & Analytics', items: [
       { name: 'Reports & Collections',path: '/reports',   icon: BarChart3,       roles: ['ADMIN'] },
+      { name: 'Statistics & Analytics', path: '/analytics', icon: PieChart,      roles: ['ADMIN'] },
     ] },
     { id: 'admin', title: 'Administration', items: [
-      { name: 'Requirement Forms',    path: '/forms',     icon: FileText,        roles: ['ADMIN'] },
       { name: 'System Health',        path: '/system-health', icon: Activity,    roles: ['ADMIN'], strictAdmin: true },
     ] },
   ];

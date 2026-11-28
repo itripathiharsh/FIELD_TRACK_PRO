@@ -47,7 +47,7 @@ describe('SettingsPage Enterprise Admin Redesign', () => {
     expect(screen.getByRole('button', { name: /Data & Ingestion/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Integrations & ERP/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Notifications/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /System Diagnostics/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Connection Check/i })).toBeInTheDocument();
   });
 
   it('switches tabs smoothly and displays organization details', async () => {
@@ -64,15 +64,15 @@ describe('SettingsPage Enterprise Admin Redesign', () => {
     });
   });
 
-  it('navigates to System Diagnostics tab and displays health status', async () => {
+  it('navigates to Connection Check tab and displays health status', async () => {
     renderWithProviders(<SettingsPage />);
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /System Diagnostics/i }));
+    await user.click(screen.getByRole('button', { name: /Connection Check/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/System Diagnostics & Telemetry Health/i)).toBeInTheDocument();
-      expect(screen.getByText(/API Base URL/i)).toBeInTheDocument();
+      expect(screen.getByText(/Can this website reach the FieldTrack server/i)).toBeInTheDocument();
+      expect(screen.getByText(/Server address/i)).toBeInTheDocument();
     });
   });
 });
