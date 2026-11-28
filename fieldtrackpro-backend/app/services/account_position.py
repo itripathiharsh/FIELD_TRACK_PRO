@@ -664,11 +664,10 @@ async def _apply_tally_balance_mode(
     brand). Each ledger keeps its own opening / closing balance, open bills and
     unallocated remainder; brand rows aggregate across ledgers by brand; the outlet is
     the sum of its ledgers, and `ledgers[]` gives the per-ledger breakdown."""
-    run = (await session.execute(
-        select(TallySnapshotRun).where(TallySnapshotRun.kind == "BILLS", TallySnapshotRun.status == "COMPLETE")
-        .order_by(TallySnapshotRun.as_of_date.desc(), TallySnapshotRun.completed_at.desc()).limit(1)
-    )).scalar_one_or_none()
-    if run is None:
+    # 3.5: the latest complete Bills Receivable snapshot of EACH Tally company (SGRG Services / Technologies).
+    from app.services.tally_company_service import latest_bill_runs
+    runs = await latest_bill_runs(session)
+    if not runs:
         return
     leds = await _tally_ledgers(session, customer_ids)
     if not leds:
@@ -682,7 +681,7 @@ async def _apply_tally_balance_mode(
         return l if l is not None and l.customer_id == cid else leds[cid][0]
 
     bills = (await session.execute(
-        select(TallyOpenBill).where(TallyOpenBill.customer_id.in_(ids), TallyOpenBill.as_of_date == run.as_of_date)
+        select(TallyOpenBill).where(TallyOpenBill.customer_id.in_(ids), TallyOpenBill.snapshot_id.in_([r.id for r in runs]))
     )).scalars().all()
     adjustments = (await session.execute(
         select(TallyLedgerAdjustment).where(

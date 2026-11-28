@@ -307,6 +307,134 @@ async def get_tally_reconciliation(
 
 
 # ---------------------------------------------------------------------------
+# 3.5 Tally companies (SGRG Services / SGRG Technologies)
+# ---------------------------------------------------------------------------
+class TallyCompanyPatch(BaseModel):
+    name: Optional[str] = None
+    short_name: Optional[str] = None
+    brand: Optional[str] = None          # brand restriction ("RR"); "" clears it
+    cutover_date: Optional[str] = None   # YYYY-MM-DD; "" clears it
+    is_active: Optional[bool] = None
+    note: Optional[str] = None
+
+
+class TallyCompanyCreate(TallyCompanyPatch):
+    guid: str
+
+
+async def _company_out(session, c) -> dict:
+    from app.models.brand import Brand
+    brand = (await session.get(Brand, c.brand_restriction_id)).name if c.brand_restriction_id else None
+    return {"guid": c.guid, "name": c.name, "short_name": c.short_name, "is_primary": c.is_primary,
+            "is_active": c.is_active, "brand_restriction": brand,
+            "cutover_date": c.cutover_date.isoformat() if c.cutover_date else None, "note": c.note}
+
+
+async def _apply_company_patch(session, c, body: TallyCompanyPatch) -> None:
+    from datetime import date as _date
+    from app.services import brand_service
+    if body.name is not None and body.name.strip():
+        c.name = body.name.strip()[:255]
+    if body.short_name is not None:
+        c.short_name = body.short_name.strip()[:60] or None
+    if body.brand is not None:
+        if body.brand.strip():
+            b = await brand_service.get_brand_by_name(session, body.brand)
+            if b is None:
+                raise HTTPException(status_code=422, detail=f"Brand '{body.brand}' does not exist")
+            c.brand_restriction_id = b.id
+        else:
+            c.brand_restriction_id = None
+    if body.cutover_date is not None:
+        try:
+            c.cutover_date = _date.fromisoformat(body.cutover_date) if body.cutover_date.strip() else None
+        except ValueError:
+            raise HTTPException(status_code=422, detail="cutover_date must be YYYY-MM-DD")
+    if body.is_active is not None:
+        c.is_active = body.is_active
+    if body.note is not None:
+        c.note = body.note.strip()[:300] or None
+
+
+@router.get("/companies")
+async def list_tally_companies(session: DbSession):
+    """The Tally companies FieldTrack reads, with their brand restriction and cut-over date."""
+    from app.models.tally_company import TallyCompany
+    rows = (await session.execute(select(TallyCompany).order_by(TallyCompany.is_primary.desc(), TallyCompany.name))).scalars().all()
+    return [await _company_out(session, c) for c in rows]
+
+
+@router.post("/companies", dependencies=[AdminOnly], status_code=status.HTTP_201_CREATED)
+async def register_tally_company(body: TallyCompanyCreate, session: DbSession):
+    """Registers a company BEFORE its agent is connected (e.g. SGRG Technologies with brand RR and its cut-over date),
+    so its first batch is already isolated and restricted."""
+    from app.models.tally_company import TallyCompany
+    guid = body.guid.strip()
+    if not guid or await session.get(TallyCompany, guid) is not None:
+        raise HTTPException(status_code=409, detail="Company already registered (or empty GUID)")
+    c = TallyCompany(guid=guid, name=(body.name or guid).strip()[:255], is_primary=False)
+    session.add(c)
+    await _apply_company_patch(session, c, body)
+    await session.commit()
+    return await _company_out(session, c)
+
+
+@router.patch("/companies/{guid}", dependencies=[AdminOnly])
+async def update_tally_company(guid: str, body: TallyCompanyPatch, session: DbSession):
+    from app.models.tally_company import TallyCompany
+    c = await session.get(TallyCompany, guid)
+    if c is None:
+        raise HTTPException(status_code=404, detail="Company not found")
+    await _apply_company_patch(session, c, body)
+    await session.commit()
+    return await _company_out(session, c)
+
+
+@router.get("/companies/brand-summary")
+async def tally_company_brand_summary(session: DbSession):
+    """Live Tally invoices / receipts per company and brand (the RR line = SGRG Services RR + SGRG Technologies RR;
+    every voucher counted once - identity is the Tally GUID), plus the SGRG Services RR invoices dated on/after a
+    brand-restricted company's cut-over, listed for review (never hidden)."""
+    from sqlalchemy import func as _f
+    from app.models.invoice import Invoice, InvoiceSource
+    from app.models.payment import Payment, PaymentBrandAllocation, PaymentSource
+    from app.models.tally_company import TallyCompany
+    from app.models.brand import Brand
+    names = {c.guid: c.short_name or c.name for c in (await session.execute(select(TallyCompany))).scalars()}
+    inv = (await session.execute(
+        select(Invoice.company_guid, Invoice.brand, _f.count(), _f.coalesce(_f.sum(Invoice.amount), 0))
+        .where(Invoice.source == InvoiceSource.TALLY).group_by(Invoice.company_guid, Invoice.brand)
+    )).all()
+    rec = (await session.execute(
+        select(Payment.company_guid, PaymentBrandAllocation.brand, _f.count(), _f.coalesce(_f.sum(PaymentBrandAllocation.allocated_amount), 0))
+        .join(PaymentBrandAllocation, PaymentBrandAllocation.payment_id == Payment.id)
+        .where(Payment.source == PaymentSource.TALLY).group_by(Payment.company_guid, PaymentBrandAllocation.brand)
+    )).all()
+    review = []
+    for c in (await session.execute(select(TallyCompany).where(TallyCompany.brand_restriction_id.is_not(None),
+                                                               TallyCompany.cutover_date.is_not(None)))).scalars():
+        b = await session.get(Brand, c.brand_restriction_id)
+        rows = (await session.execute(
+            select(Invoice.id, Invoice.invoice_number, Invoice.invoice_date, Invoice.amount, Invoice.company_guid)
+            .where(Invoice.source == InvoiceSource.TALLY, _f.lower(Invoice.brand) == b.name.lower(),
+                   Invoice.invoice_date >= c.cutover_date,
+                   (Invoice.company_guid != c.guid) | Invoice.company_guid.is_(None))
+            .order_by(Invoice.invoice_date.desc()).limit(500)
+        )).all()
+        review.append({"brand": b.name, "cutover_date": c.cutover_date.isoformat(), "restricted_company": names.get(c.guid),
+                       "other_company_invoices_after_cutover": [
+                           {"id": str(r[0]), "number": r[1], "date": r[2].isoformat() if r[2] else None,
+                            "amount": str(r[3]), "company": names.get(r[4], r[4])} for r in rows]})
+    return {
+        "invoices": [{"company": names.get(g, g or "Unknown"), "company_guid": g, "brand": b or "Unattributed",
+                      "count": n, "amount": str(a)} for g, b, n, a in inv],
+        "receipts": [{"company": names.get(g, g or "Unknown"), "company_guid": g, "brand": b, "count": n,
+                      "amount": str(a)} for g, b, n, a in rec],
+        "cutover_review": review,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Outbox Endpoints: BE -> Tally Write-Back
 # ---------------------------------------------------------------------------
 

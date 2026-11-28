@@ -120,6 +120,8 @@ class Payment(Base):
     # party) is RETIRED: source -> TALLY_RETIRED (so it drops out of every TALLY money
     # query), never deleted.
     tally_voucher_guid: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
+    # 3.5: the Tally company the row came from (SGRG Services / SGRG Technologies); NULL = not from Tally.
+    company_guid: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     tally_voucher_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     tally_alter_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     narration: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

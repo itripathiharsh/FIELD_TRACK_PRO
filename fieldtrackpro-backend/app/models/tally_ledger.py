@@ -59,6 +59,8 @@ class TallyLedgerAdjustment(Base):
     # touches several debtor ledgers.
     source_reference: Mapped[str] = mapped_column(String(255), unique=True)
     tally_voucher_guid: Mapped[str] = mapped_column(String(100), index=True)
+    # 3.5: the Tally company the row came from (SGRG Services / SGRG Technologies); NULL = not from Tally.
+    company_guid: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     voucher_type: Mapped[str] = mapped_column(String(100))
     voucher_parent: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     voucher_number: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -90,6 +92,8 @@ class TallyOpenBill(Base):
     )
     as_of_date: Mapped[date] = mapped_column(Date, index=True)
     snapshot_id: Mapped[str] = mapped_column(String(64), index=True)
+    # 3.5: the Tally company the row came from (SGRG Services / SGRG Technologies); NULL = not from Tally.
+    company_guid: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     bill_name: Mapped[str] = mapped_column(String(150))
     bill_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
@@ -111,6 +115,8 @@ class TallySnapshotRun(Base):
         ForeignKey("sync_agents.id", ondelete="SET NULL"), nullable=True
     )
     kind: Mapped[str] = mapped_column(String(30), index=True)  # LEDGERS | BILLS | VOUCHER_MANIFEST
+    # 3.5: the Tally company the row came from (SGRG Services / SGRG Technologies); NULL = not from Tally.
+    company_guid: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     as_of_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     window_from: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     window_to: Mapped[Optional[date]] = mapped_column(Date, nullable=True)

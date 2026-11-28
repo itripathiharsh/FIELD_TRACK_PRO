@@ -14,6 +14,7 @@ from app.core.deps.auth import CurrentUser, require_role
 from app.database import get_async_session
 from app.models.user import Role
 from app.schemas.workday import (
+    EmployeeDayVisitsResponse,
     EmployeeWorkdayResponse,
     TodayFieldActivityOverview,
     WorkSessionEndRequest,
@@ -93,6 +94,27 @@ async def get_employee_workday(
     Admin lookup of an employee's workday session and field metrics by date.
     """
     return await workday_service.get_employee_workday_by_admin(employee_id, work_date, session)
+
+
+@router.get(
+    "/employees/{employee_id}/visits",
+    response_model=EmployeeDayVisitsResponse,
+    dependencies=[AdminOnly],
+)
+async def get_employee_day_visits(employee_id: uuid.UUID, session: DbSession,
+                                  work_date: Optional[date] = Query(default=None, description="IST date YYYY-MM-DD (default today)")):
+    """3.5: every outlet the FOS visited (checked in) on the IST day - or was due to visit and has not - with check-in,
+    check-out, duration and status, plus the workday session. Previous days: pass work_date."""
+    return await workday_service.get_employee_day_visits(employee_id, work_date, session)
+
+
+@router.get("/me/visits", response_model=EmployeeDayVisitsResponse, dependencies=[AnyAuth])
+async def get_my_day_visits(current_user: CurrentUser, session: DbSession,
+                            work_date: Optional[date] = Query(default=None, description="IST date YYYY-MM-DD (default today)")):
+    """3.5: the signed-in FOS's own day (same rules as the admin view)."""
+    from app.services.employee_service import get_employee_by_user_id
+    emp = await get_employee_by_user_id(current_user.id, session)
+    return await workday_service.get_employee_day_visits(emp.id, work_date, session)
 
 
 @router.get(

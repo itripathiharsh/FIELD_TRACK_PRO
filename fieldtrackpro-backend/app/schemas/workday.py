@@ -118,3 +118,40 @@ class TodayFieldActivityOverview(BaseModel):
     recent_prospects_count: int = 0
     upcoming_follow_ups: list[RequirementFollowUpItem] = Field(default_factory=list)
     sessions: list[EmployeeWorkdaySessionItem] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# 3.5: one FOS, one IST day, every outlet (Employee Daily Logs drill-down / FOS Day View)
+# ---------------------------------------------------------------------------
+class EmployeeDayVisitRow(BaseModel):
+    visit_id: uuid.UUID
+    customer_id: uuid.UUID
+    outlet_name: str
+    outlet_code: Optional[str] = None
+    outlet_address: Optional[str] = None
+    area_name: Optional[str] = None
+    zone_name: Optional[str] = None
+    visit_type: str
+    status: str
+    completed: bool = False
+    scheduled_at: Optional[datetime] = None
+    check_in_at: Optional[datetime] = None
+    check_out_at: Optional[datetime] = None
+    duration_minutes: Optional[int] = None
+    check_in_confidence: Optional[str] = None
+    check_out_gps_status: Optional[str] = None
+    check_out_source: Optional[str] = None
+
+
+class EmployeeDayVisitsResponse(BaseModel):
+    employee_id: uuid.UUID
+    employee_name: Optional[str] = None
+    employee_code: Optional[str] = None
+    work_date: date
+    timezone: str = "Asia/Kolkata"
+    session: Optional[WorkSessionRead] = None
+    summary: DailyFieldActivitySummary
+    visits: list[EmployeeDayVisitRow] = Field(default_factory=list)
+    completed_count: int = 0
+    open_count: int = 0
+    outlets_visited: int = 0

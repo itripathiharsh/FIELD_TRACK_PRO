@@ -190,10 +190,23 @@ async def record_heartbeat(
     agent.agent_version = data.agent_version
     agent.tally_status = data.tally_status or "OFFLINE"
     _store_health(agent, data.checkpoints, now)
-    if data.company_name:
-        agent.tally_company_name = data.company_name
-    if data.company_guid:
-        agent.tally_company_guid = data.company_guid
+    # 3.5: an agent is bound to the first company it reports. A heartbeat from another company never re-binds it
+    # (its batches are refused with COMPANY_MISMATCH): the mismatch is recorded in the agent health for the admin.
+    bound = (agent.tally_company_guid or "").strip() or None
+    if data.company_guid and bound and data.company_guid != bound:
+        import logging
+        logging.getLogger(__name__).warning(
+            "event=agent_company_mismatch agent_id=%s bound=%s reported=%s", agent.id, bound, data.company_guid)
+        health = dict(agent.health or {})
+        health["company_mismatch"] = {"bound": bound, "reported": data.company_guid, "at": now.isoformat()}
+        agent.health = health
+    else:
+        if data.company_name:
+            agent.tally_company_name = data.company_name
+        if data.company_guid:
+            agent.tally_company_guid = data.company_guid
+            from app.services.tally_company_service import ensure_company
+            await ensure_company(session, data.company_guid, data.company_name)
 
     await session.commit()
     return HeartbeatResponse(

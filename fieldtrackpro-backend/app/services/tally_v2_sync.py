@@ -30,7 +30,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Iterable, Optional
 
-from sqlalchemy import and_, delete, func, or_, select, text, update
+from sqlalchemy import and_, delete, func, literal, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -133,6 +133,11 @@ def exclusion_reason(v: VoucherItem) -> Optional[str]:
     if (v.voucher_parent or v.voucher_type or "").strip().lower() in NON_ACCOUNTING_PARENTS:
         return R_NON_ACCOUNTING
     return None
+
+
+def _norm_vt(text_: Optional[str]) -> str:
+    import re as _re
+    return _re.sub(r"\s+", " ", (text_ or "").strip()).lower()
 
 
 def _parent(v: VoucherItem) -> str:
@@ -578,7 +583,8 @@ async def relink_all_receipts(session: AsyncSession) -> dict:
             "unresolved_bill_amount": str(st.unresolved_bill_amount), "errors": st.errors}
 
 
-async def _upsert_invoice(session, v: VoucherItem, p: LinePlan, cust: Customer, uid, now, ledger_id=None) -> bool:
+async def _upsert_invoice(session, v: VoucherItem, p: LinePlan, cust: Customer, uid, now, ledger_id=None,
+                          company_guid: Optional[str] = None) -> bool:
     number = (v.voucher_number or "").strip()
     if not number:
         raise ValueError("sales voucher has no voucher number")
@@ -590,6 +596,8 @@ async def _upsert_invoice(session, v: VoucherItem, p: LinePlan, cust: Customer, 
         session.add(inv)
     inv.customer_id = cust.id
     inv.tally_debtor_ledger_id = ledger_id
+    if company_guid:
+        inv.company_guid = company_guid
     inv.invoice_number = number[:100]
     inv.invoice_date = v.date
     inv.amount = p.receivable
@@ -611,7 +619,7 @@ async def _upsert_invoice(session, v: VoucherItem, p: LinePlan, cust: Customer, 
 
 
 async def _upsert_payment(session, v: VoucherItem, p: LinePlan, cust: Customer, uid, now, st: _Stats,
-                          ledger_id=None) -> bool:
+                          ledger_id=None, company_guid: Optional[str] = None) -> bool:
     d = payment_details(v)
     pay = (await session.execute(
         select(Payment).where(Payment.source_reference == p.key).order_by(Payment.created_at)
@@ -627,6 +635,8 @@ async def _upsert_payment(session, v: VoucherItem, p: LinePlan, cust: Customer, 
     pay.customer_id = cust.id
     if pay.source != PaymentSource.MANUAL:
         pay.tally_debtor_ledger_id = ledger_id
+        if company_guid:
+            pay.company_guid = company_guid
     pay.amount = amount
     pay.payment_date = v.date
     pay.payment_method = d["method"]
@@ -658,7 +668,8 @@ async def _upsert_payment(session, v: VoucherItem, p: LinePlan, cust: Customer, 
     return created
 
 
-async def _upsert_adjustment(session, v: VoucherItem, p: LinePlan, cust: Customer, ledger_id=None) -> bool:
+async def _upsert_adjustment(session, v: VoucherItem, p: LinePlan, cust: Customer, ledger_id=None,
+                             company_guid: Optional[str] = None) -> bool:
     adj = (await session.execute(
         select(TallyLedgerAdjustment).where(TallyLedgerAdjustment.source_reference == p.key)
     )).scalar_one_or_none()
@@ -668,6 +679,8 @@ async def _upsert_adjustment(session, v: VoucherItem, p: LinePlan, cust: Custome
         session.add(adj)
     adj.customer_id = cust.id
     adj.tally_debtor_ledger_id = ledger_id
+    if company_guid:
+        adj.company_guid = company_guid
     adj.tally_voucher_guid = v.guid
     adj.voucher_type = v.voucher_type[:100]
     adj.voucher_parent = _clip(v.voucher_parent, 100)
@@ -717,12 +730,16 @@ async def _index_voucher(session, v: VoucherItem, company_guid: Optional[str]) -
 
 
 async def _sync_one_voucher(session, v: VoucherItem, resolver: CustomerResolver, uid, now, st: _Stats,
-                            company_guid: Optional[str] = None, brand_ctx=None) -> None:
+                            company_guid: Optional[str] = None, brand_ctx=None, company_ctx=None) -> None:
     stored = await _stored_alter_id(session, v.guid)
     if v.alter_id is not None and stored is not None and v.alter_id < stored:
         st.excluded["STALE_VERSION"] = st.excluded.get("STALE_VERSION", 0) + 1
         return  # an older copy (e.g. a retried batch) never overwrites a newer one
     reason = exclusion_reason(v)
+    if not reason and company_ctx is not None:
+        # 3.5: a brand-restricted company (SGRG Technologies -> RR) contributes only its brand, from its cut-over.
+        vt_brand = brand_ctx.voucher_rules.get(_norm_vt(v.voucher_type)) if brand_ctx is not None else None
+        reason = company_ctx.voucher_exclusion(v.date, vt_brand)
     if reason:
         st.excluded[reason] = st.excluded.get(reason, 0) + 1
         st.retired += await retire_voucher_rows(session, v.guid, {}, reason, now)
@@ -744,11 +761,11 @@ async def _sync_one_voucher(session, v: VoucherItem, resolver: CustomerResolver,
         elif p.brand is None and led is not None and led.effective_brand:
             p.brand = led.effective_brand
         if p.kind == KIND_INVOICE:
-            created = await _upsert_invoice(session, v, p, cust, uid, now, lid)
+            created = await _upsert_invoice(session, v, p, cust, uid, now, lid, company_guid)
         elif p.kind == KIND_PAYMENT:
-            created = await _upsert_payment(session, v, p, cust, uid, now, st, lid)
+            created = await _upsert_payment(session, v, p, cust, uid, now, st, lid, company_guid)
         else:
-            created = await _upsert_adjustment(session, v, p, cust, lid)
+            created = await _upsert_adjustment(session, v, p, cust, lid, company_guid)
         if await business_scope.retire_out_of_scope_row(session, led, p.kind, p.key, now):
             st.excluded["OUT_OF_SCOPE"] = st.excluded.get("OUT_OF_SCOPE", 0) + 1
         keep[p.kind].add(p.key)
@@ -771,11 +788,14 @@ async def sync_vouchers(agent: SyncAgent, batch: VoucherSyncBatch, session: Asyn
     st = _Stats()
     now = _now()
     from app.services.brand_attribution import BrandContext
+    from app.services.tally_company_service import CompanyContext, bind_batch_company
+    company = await bind_batch_company(session, agent, batch.company_guid)
     brand_ctx = await BrandContext.load(session)
+    company_ctx = await CompanyContext.load(session, company)
     for v in batch.vouchers:
         try:
             async with session.begin_nested():
-                await _sync_one_voucher(session, v, resolver, uid, now, st, batch.company_guid, brand_ctx)
+                await _sync_one_voucher(session, v, resolver, uid, now, st, company, brand_ctx, company_ctx)
         except Exception as ex:  # one bad voucher fails alone
             resolver.cache.clear()
             st.failed += 1
@@ -812,11 +832,12 @@ async def _audit(session, agent, op, entity, count, st: _Stats, started, batch_i
 # Snapshot runs (shared by ledgers / bills / manifest)
 # ---------------------------------------------------------------------------
 
-async def _run(session, agent, snapshot_id: str, kind: str, **fields) -> TallySnapshotRun:
+async def _run(session, agent, snapshot_id: str, kind: str, company_guid: Optional[str] = None,
+               **fields) -> TallySnapshotRun:
     run = await session.get(TallySnapshotRun, snapshot_id)
     if run is None:
         run = TallySnapshotRun(id=snapshot_id, agent_id=agent.id, kind=kind, status="RECEIVING",
-                               received_count=0, **fields)
+                               received_count=0, company_guid=company_guid or agent.tally_company_guid, **fields)
         session.add(run)
         await session.flush()
     elif run.kind != kind:
@@ -838,9 +859,12 @@ async def latest_complete_run(session: AsyncSession, kind: str) -> Optional[Tall
 # Ledgers
 # ---------------------------------------------------------------------------
 
-def _ledger_facts(led: TallyDebtorLedger, item: LedgerItem, batch: LedgerSyncBatch, brand: Optional[str]) -> None:
+def _ledger_facts(led: TallyDebtorLedger, item: LedgerItem, batch: LedgerSyncBatch, brand: Optional[str],
+                  company_guid: Optional[str] = None) -> None:
     """Tally facts of ONE ledger, exactly as exported (never touched by mapping)."""
     led.name = item.name.strip()[:150]
+    if company_guid:
+        led.company_guid = company_guid
     led.parent_group = _clip(item.parent, 150)
     led.aliases = [a for a in item.aliases if a.strip()] or None
     code = (item.outlet_code or "").strip() or None
@@ -870,8 +894,21 @@ async def _refresh_outlet_debtor_flag(session, cust: Customer) -> None:
     await business_scope.refresh_customer_flag(session, cust)
 
 
+async def _same_dealer(session, code: Optional[str], gstin: Optional[str]) -> Optional[Customer]:
+    """3.5: the existing outlet of a dealer seen in another SGRG Tally company - by dealer code, else by GSTIN, and
+    only when exactly one outlet matches (never a guess)."""
+    for col, value in ((Customer.outlet_code, (code or '').strip().upper()), (Customer.gst_number, (gstin or '').strip().upper())):
+        if not value:
+            continue
+        rows = (await session.execute(select(Customer).where(func.upper(col) == value,
+                                                            Customer.merged_into_customer_id.is_(None)))).scalars().all()
+        if len(rows) == 1:
+            return rows[0]
+    return None
+
+
 async def _upsert_debtor(session, item: LedgerItem, batch: LedgerSyncBatch, uid, st: _Stats, conflicts: list,
-                         brand_ctx=None):
+                         brand_ctx=None, company_guid: Optional[str] = None, company_ctx=None):
     from app.services.tally_sync_service import ensure_area, ensure_territory
 
     name = item.name.strip()
@@ -887,6 +924,18 @@ async def _upsert_debtor(session, item: LedgerItem, batch: LedgerSyncBatch, uid,
             cust = (await session.execute(
                 select(Customer).where(Customer.outlet_code == code, Customer.tally_guid.is_(None))
             )).scalar_one_or_none()
+        if cust is None and company_ctx is not None and company_ctx.company is not None \
+                and not company_ctx.company.is_primary:
+            # 3.5: the same dealer in another SGRG company is the SAME outlet. A strong identity (dealer code or
+            # GSTIN, exactly one outlet) attaches the new ledger to it; a name-only match is never merged: the new
+            # outlet is created for review in Outlet Mapping with the possible match reported.
+            cust = await _same_dealer(session, code, item.gst_number)
+            if cust is None:
+                twin = (await session.execute(select(Customer.id, Customer.name).where(
+                    func.lower(Customer.name) == name.lower(), Customer.merged_into_customer_id.is_(None)))).all()
+                if len(twin) == 1:
+                    conflicts.append({"ledger": name, "issue": "possible same dealer in another Tally company - "
+                                      "review in Outlet Mapping", "outlet_id": str(twin[0][0])})
         if cust is None:
             rows = (await session.execute(
                 select(Customer).where(func.lower(Customer.name) == name.lower(), Customer.tally_guid.is_(None),
@@ -912,7 +961,7 @@ async def _upsert_debtor(session, item: LedgerItem, batch: LedgerSyncBatch, uid,
     else:
         cust = await outlet_of(session, await session.get(Customer, led.customer_id))
         st.updated += 1
-    _ledger_facts(led, item, batch, brand)
+    _ledger_facts(led, item, batch, brand, company_guid)
     await session.flush()
 
     if led.is_primary and cust.id == led.customer_id:
@@ -958,6 +1007,11 @@ async def _upsert_debtor(session, item: LedgerItem, batch: LedgerSyncBatch, uid,
     cust.needs_tally_entry = False
     await session.flush()
     await business_scope.apply_ledger_scope(session, led)  # 3.1: Distribution-only (no-op without rules)
+    if company_ctx is not None and company_ctx.is_intercompany_ledger(led.name):
+        # 3.5: a debtor named after another SGRG company = stock transfer between the companies, never a sale.
+        led.business_scope, led.scope_source = "EXCLUDED", "COMPANY"
+        led.scope_reason = "Inter-company account (another SGRG Tally company)"
+        await session.flush()
     if brand_ctx is not None:  # 3.5: the outlet-brand link follows the shared attribution rule (no voucher type here)
         eff = brand_ctx.decide_for_ledger(led, company_guid=getattr(batch, "company_guid", None)).brand
         if eff and eff != brand:
@@ -1009,16 +1063,20 @@ async def sync_ledgers(agent: SyncAgent, batch: LedgerSyncBatch, session: AsyncS
     conflicts: list[dict] = []
     newly_non_debtor: list[str] = []
     run = None
+    from app.services.tally_company_service import bind_batch_company
+    company = await bind_batch_company(session, agent, batch.company_guid)
     if batch.snapshot_id:
-        run = await _run(session, agent, batch.snapshot_id, "LEDGERS",
+        run = await _run(session, agent, batch.snapshot_id, "LEDGERS", company,
                          as_of_date=(batch.as_of or _now()).date())
     from app.services.brand_attribution import BrandContext
+    from app.services.tally_company_service import CompanyContext
     brand_ctx = await BrandContext.load(session)
+    company_ctx = await CompanyContext.load(session, company)
     for item in batch.ledgers:
         try:
             async with session.begin_nested():
                 if item.is_debtor:
-                    await _upsert_debtor(session, item, batch, uid, st, conflicts, brand_ctx)
+                    await _upsert_debtor(session, item, batch, uid, st, conflicts, brand_ctx, company, company_ctx)
                 elif await _mark_non_debtor(session, item, st):
                     newly_non_debtor.append(item.name)
                 if run is not None:
@@ -1048,9 +1106,16 @@ async def _finish_ledger_snapshot(session, run: TallySnapshotRun, st: _Stats) ->
     """A ledger whose GUID is absent from a complete snapshot no longer exists in Tally: it stops
     being treated as a debtor (never deleted); its outlet too once none of its ledgers is a debtor."""
     seen = select(TallyManifestGuid.guid).where(TallyManifestGuid.snapshot_id == run.id)
+    # 3.5: only the ledgers of the snapshot's own company are compared (another company's ledgers are never "gone").
+    # An agent with no company (single-company legacy setup) only ever compares the ledgers that have no company.
+    from app.services.tally_company_service import owned_by
+    co = run.company_guid
+    led_scope = (owned_by(TallyDebtorLedger.company_guid, TallyDebtorLedger.tally_guid, co) if co
+                 else TallyDebtorLedger.company_guid.is_(None))
+    cust_scope = Customer.tally_guid.like(co + "-%") if co else literal(True)
     known = (await session.execute(select(func.count()).select_from(
-        select(TallyDebtorLedger.tally_guid).union(
-            select(Customer.tally_guid).where(Customer.tally_guid.is_not(None))).subquery()))).scalar() or 0
+        select(TallyDebtorLedger.tally_guid).where(led_scope).union(
+            select(Customer.tally_guid).where(Customer.tally_guid.is_not(None), cust_scope)).subquery()))).scalar() or 0
     seen_n = (await session.execute(select(func.count()).select_from(seen.subquery()))).scalar() or 0
     missing: list[str] = []
     if known and Decimal(seen_n) < SNAPSHOT_COMPLETENESS_FLOOR * known:
@@ -1059,12 +1124,12 @@ async def _finish_ledger_snapshot(session, run: TallySnapshotRun, st: _Stats) ->
     else:
         # Legacy customers holding a GUID without a ledger row get one first (1:1).
         for c in (await session.execute(select(Customer).where(
-            Customer.tally_guid.is_not(None),
+            Customer.tally_guid.is_not(None), cust_scope,
             ~select(TallyDebtorLedger.id).where(TallyDebtorLedger.tally_guid == Customer.tally_guid).exists(),
         ))).scalars().all():
             await ensure_ledger_for_customer(session, c)
         gone = (await session.execute(
-            select(TallyDebtorLedger).where(TallyDebtorLedger.tally_guid.not_in(seen),
+            select(TallyDebtorLedger).where(TallyDebtorLedger.tally_guid.not_in(seen), led_scope,
                                             or_(TallyDebtorLedger.is_debtor.is_(None), TallyDebtorLedger.is_debtor.is_(True)))
         )).scalars().all()
         outlets = set()
@@ -1091,7 +1156,9 @@ async def _finish_ledger_snapshot(session, run: TallySnapshotRun, st: _Stats) ->
 async def sync_bills(agent: SyncAgent, batch: BillsSyncBatch, session: AsyncSession) -> V2SyncResult:
     started = time.time()
     st = _Stats()
-    run = await _run(session, agent, batch.snapshot_id, "BILLS", as_of_date=batch.as_of_date)
+    from app.services.tally_company_service import bind_batch_company
+    company = await bind_batch_company(session, agent, batch.company_guid)
+    run = await _run(session, agent, batch.snapshot_id, "BILLS", company, as_of_date=batch.as_of_date)
     resolver = CustomerResolver(session)
     skipped_non_debtor = 0
     unknown: list[str] = []
@@ -1107,7 +1174,7 @@ async def sync_bills(agent: SyncAgent, batch: BillsSyncBatch, session: AsyncSess
             customer_id=cust.id, tally_debtor_ledger_id=led.id if led is not None else None,
             as_of_date=batch.as_of_date, snapshot_id=run.id, bill_name=b.bill_name[:150],
             bill_date=b.bill_date, due_date=b.due_date, pending_amount=_q(-Decimal(b.pending_amount)),
-            overdue_days=b.overdue_days,
+            overdue_days=b.overdue_days, company_guid=run.company_guid,
         ))
         st.created += 1
     run.received_count += st.created
@@ -1124,15 +1191,20 @@ async def sync_bills(agent: SyncAgent, batch: BillsSyncBatch, session: AsyncSess
 
 async def _finish_bills_snapshot(session, run: TallySnapshotRun) -> dict:
     await session.flush()
+    # 3.5: a company's bills snapshot replaces / prunes ONLY that company's open bills.
+    co_scope = (TallyOpenBill.company_guid == run.company_guid
+                if run.company_guid else TallyOpenBill.company_guid.is_(None))
     # The newest snapshot for its date replaces earlier ones for the same date.
     await session.execute(delete(TallyOpenBill).where(
-        TallyOpenBill.as_of_date == run.as_of_date, TallyOpenBill.snapshot_id != run.id))
+        TallyOpenBill.as_of_date == run.as_of_date, TallyOpenBill.snapshot_id != run.id, co_scope))
     # Older daily copies are pruned; month-end and 31 March snapshots are kept as history.
     month_end = func.extract("day", TallyOpenBill.as_of_date + text("INTERVAL '1 day'")) == 1
-    await session.execute(delete(TallyOpenBill).where(TallyOpenBill.as_of_date < run.as_of_date, ~month_end))
+    await session.execute(delete(TallyOpenBill).where(TallyOpenBill.as_of_date < run.as_of_date, ~month_end, co_scope))
     run.status = "COMPLETE"
     run.completed_at = _now()
-    latest = await latest_complete_run(session, "BILLS")
+    # 3.5: compared with the latest snapshot of the SAME company only.
+    from app.services.tally_company_service import latest_bill_runs
+    latest = next((r for r in await latest_bill_runs(session) if r.company_guid == run.company_guid and r.id != run.id), None)
     due_updates = 0
     if latest is None or latest.as_of_date is None or run.as_of_date >= latest.as_of_date:
         # Tally's due date for every still-open bill becomes the invoice's due date.
@@ -1165,7 +1237,9 @@ _GUID_EXPR = "COALESCE({t}.tally_voucher_guid, split_part({t}.source_reference, 
 async def sync_manifest(agent: SyncAgent, batch: ManifestSyncBatch, session: AsyncSession) -> V2SyncResult:
     started = time.time()
     st = _Stats()
-    run = await _run(session, agent, batch.snapshot_id, "VOUCHER_MANIFEST",
+    from app.services.tally_company_service import bind_batch_company
+    company = await bind_batch_company(session, agent, batch.company_guid)
+    run = await _run(session, agent, batch.snapshot_id, "VOUCHER_MANIFEST", company,
                      window_from=batch.window_from, window_to=batch.window_to)
     for g in {g.strip() for g in batch.guids if g and g.strip()}:
         await session.merge(TallyManifestGuid(snapshot_id=run.id, guid=g))
@@ -1181,17 +1255,26 @@ async def sync_manifest(agent: SyncAgent, batch: ManifestSyncBatch, session: Asy
 
 async def _finish_manifest(session, run: TallySnapshotRun, st: _Stats) -> dict:
     await session.flush()
-    params = {"sid": run.id, "f": run.window_from, "t": run.window_to}
+    # 3.5: a manifest lists ONE company's vouchers, so only that company's rows can be retired by it. A manifest from
+    # an agent without a company (legacy single-company setup) only reaches rows that have no company either.
+    params = {"sid": run.id, "f": run.window_from, "t": run.window_to,
+              "co": run.company_guid or "", "co_like": (run.company_guid or "") + "-%"}
+
+    def co(t: str, guid: str) -> str:
+        if not run.company_guid:
+            return f" AND {t}.company_guid IS NULL"
+        return f" AND ({t}.company_guid = :co OR ({t}.company_guid IS NULL AND {guid} LIKE :co_like))"
+
     held = (await session.execute(text(f"""
         SELECT count(DISTINCT g) FROM (
           SELECT {_GUID_EXPR.format(t='i')} g FROM invoices i
-           WHERE i.source = 'TALLY' AND i.invoice_date BETWEEN :f AND :t
+           WHERE i.source = 'TALLY' AND i.invoice_date BETWEEN :f AND :t{co('i', _GUID_EXPR.format(t='i'))}
           UNION ALL
           SELECT {_GUID_EXPR.format(t='p')} FROM payments p
-           WHERE p.source = 'TALLY' AND p.payment_date BETWEEN :f AND :t
+           WHERE p.source = 'TALLY' AND p.payment_date BETWEEN :f AND :t{co('p', _GUID_EXPR.format(t='p'))}
           UNION ALL
           SELECT a.tally_voucher_guid FROM tally_ledger_adjustments a
-           WHERE a.state = 'ACTIVE' AND a.voucher_date BETWEEN :f AND :t) x
+           WHERE a.state = 'ACTIVE' AND a.voucher_date BETWEEN :f AND :t{co('a', 'a.tally_voucher_guid')}) x
     """), params)).scalar() or 0
     staged = (await session.execute(
         select(func.count()).select_from(TallyManifestGuid).where(TallyManifestGuid.snapshot_id == run.id)
@@ -1209,17 +1292,17 @@ async def _finish_manifest(session, run: TallySnapshotRun, st: _Stats) -> dict:
         ("invoices", f"""UPDATE invoices i SET source = 'TALLY_RETIRED', tally_retired_at = :now,
                          tally_retired_reason = '{R_DELETED}'
                          WHERE i.source = 'TALLY' AND i.invoice_date BETWEEN :f AND :t
-                           AND i.source_reference IS NOT NULL
+                           AND i.source_reference IS NOT NULL{co('i', _GUID_EXPR.format(t='i'))}
                            AND {absent.format(g=_GUID_EXPR.format(t='i'))}
                          RETURNING i.id"""),
         ("payments", f"""UPDATE payments p SET source = 'TALLY_RETIRED', tally_retired_at = :now,
                          tally_retired_reason = '{R_DELETED}'
                          WHERE p.source = 'TALLY' AND p.payment_date BETWEEN :f AND :t
-                           AND p.source_reference IS NOT NULL
+                           AND p.source_reference IS NOT NULL{co('p', _GUID_EXPR.format(t='p'))}
                            AND {absent.format(g=_GUID_EXPR.format(t='p'))}"""),
         ("adjustments", f"""UPDATE tally_ledger_adjustments a SET state = 'RETIRED', retired_at = :now,
                             retired_reason = '{R_DELETED}'
-                            WHERE a.state = 'ACTIVE' AND a.voucher_date BETWEEN :f AND :t
+                            WHERE a.state = 'ACTIVE' AND a.voucher_date BETWEEN :f AND :t{co('a', 'a.tally_voucher_guid')}
                               AND {absent.format(g='a.tally_voucher_guid')}"""),
     ):
         res = await session.execute(text(sql), {**params, "now": now})
@@ -1274,8 +1357,13 @@ async def reconcile(agent: SyncAgent, batch, session: AsyncSession) -> dict:
             held[g] = (int(a or 0), state)
     missing = sorted(g for g in listed if g not in held or held[g][1] != STATE_ACTIVE)
     stale = sorted(g for g, a in listed.items() if g in held and held[g][1] == STATE_ACTIVE and held[g][0] < a)
+    # 3.5: "extra" = this company's vouchers only (another company's vouchers are never extras of this one).
+    company = batch.company_guid or agent.tally_company_guid
+    from app.services.tally_company_service import owned_by
+    idx_scope = (owned_by(TallyVoucherIndex.company_guid, TallyVoucherIndex.guid, company) if company
+                 else TallyVoucherIndex.company_guid.is_(None))
     in_window = [g for (g,) in (await session.execute(
-        select(TallyVoucherIndex.guid).where(TallyVoucherIndex.state == STATE_ACTIVE,
+        select(TallyVoucherIndex.guid).where(TallyVoucherIndex.state == STATE_ACTIVE, idx_scope,
                                              TallyVoucherIndex.voucher_date >= batch.window_from,
                                              TallyVoucherIndex.voucher_date <= batch.window_to))).all()]
     extra = sorted(g for g in in_window if g not in listed)

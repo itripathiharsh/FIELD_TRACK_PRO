@@ -35,6 +35,15 @@ from app.schemas.workday import (
     WorkSessionStartRequest,
 )
 from app.services.employee_service import get_employee_by_user_id
+from app.services.report_filters import ist_date_of, ist_day_start, ist_now
+
+
+def _ist_day_bounds(d: date) -> tuple[datetime, datetime]:
+    """3.5: the business day is an Asia/Kolkata calendar day: [00:00 IST, next 00:00 IST). Before 3.5 these were UTC
+    days, so anything between 00:00 and 05:30 IST was counted on the previous day."""
+    from datetime import timedelta
+    start = ist_day_start(d)
+    return start, start + timedelta(days=1) - timedelta(microseconds=1)
 
 logger = logging.getLogger("fieldtrackpro")
 
@@ -48,8 +57,7 @@ async def compute_daily_activity_summary(
     Computes real-time dynamic summary of an employee's field activity for a given date.
     Calculates metrics directly from visits and payments without duplicating data.
     """
-    start_dt = datetime.combine(target_date, time.min, tzinfo=timezone.utc)
-    end_dt = datetime.combine(target_date, time.max, tzinfo=timezone.utc)
+    start_dt, end_dt = _ist_day_bounds(target_date)
 
     # 1. Visits metrics for target date (scheduled for target_date OR performed/completed on target_date)
     visit_query = select(
@@ -114,7 +122,7 @@ async def start_workday(
     employee = await get_employee_by_user_id(current_user.id, session)
 
     start_time = req.client_timestamp or datetime.now(timezone.utc)
-    work_date = start_time.date()
+    work_date = ist_date_of(start_time)
 
     # Check for existing session on this work_date
     stmt = select(EmployeeWorkSession).where(
@@ -179,7 +187,7 @@ async def end_workday(
     employee = await get_employee_by_user_id(current_user.id, session)
 
     end_time = req.client_timestamp or datetime.now(timezone.utc)
-    work_date = end_time.date()
+    work_date = ist_date_of(end_time)
 
     stmt = select(EmployeeWorkSession).where(
         EmployeeWorkSession.employee_id == employee.id,
@@ -236,7 +244,7 @@ async def get_today_workday(
     Returns current workday status and dynamic daily summary for caller.
     """
     employee = await get_employee_by_user_id(current_user.id, session)
-    target_date = work_date or datetime.now(timezone.utc).date()
+    target_date = work_date or ist_now().date()
 
     stmt = select(EmployeeWorkSession).where(
         EmployeeWorkSession.employee_id == employee.id,
@@ -270,7 +278,7 @@ async def get_employee_workday_by_admin(
     if not employee:
         raise ResourceNotFoundException(f"Employee {employee_id} not found")
 
-    target_date = work_date or datetime.now(timezone.utc).date()
+    target_date = work_date or ist_now().date()
 
     stmt = select(EmployeeWorkSession).where(
         EmployeeWorkSession.employee_id == employee.id,
@@ -297,9 +305,8 @@ async def get_today_field_overview(
     """
     Aggregates organization-wide field activity for today's admin overview.
     """
-    target_date = work_date or datetime.now(timezone.utc).date()
-    start_dt = datetime.combine(target_date, time.min, tzinfo=timezone.utc)
-    end_dt = datetime.combine(target_date, time.max, tzinfo=timezone.utc)
+    target_date = work_date or ist_now().date()
+    start_dt, end_dt = _ist_day_bounds(target_date)
 
     # 1. All active employees
     emp_stmt = select(Employee).order_by(Employee.full_name)
@@ -450,4 +457,62 @@ async def get_today_field_overview(
         recent_prospects_count=recent_prospects_count,
         upcoming_follow_ups=upcoming_follow_ups,
         sessions=session_items,
+    )
+
+
+async def get_employee_day_visits(employee_id: uuid.UUID, work_date: Optional[date], session: AsyncSession):
+    """3.5: every outlet one FOS visited (or was due to visit) on one IST day, with the workday session.
+
+    A visit belongs to the day it was CHECKED IN (IST); a visit never checked in belongs to its scheduled day.
+    Reuses the same day window and the same daily summary as Employee Daily Logs, so both always agree."""
+    from sqlalchemy.orm import selectinload
+    from app.schemas.workday import EmployeeDayVisitRow, EmployeeDayVisitsResponse
+
+    employee = (await session.execute(select(Employee).where(Employee.id == employee_id))).scalar_one_or_none()
+    if not employee:
+        raise ResourceNotFoundException(f"Employee {employee_id} not found")
+    target_date = work_date or ist_now().date()
+    start_dt, end_dt = _ist_day_bounds(target_date)
+    work_session = (await session.execute(select(EmployeeWorkSession).where(
+        EmployeeWorkSession.employee_id == employee.id, EmployeeWorkSession.work_date == target_date,
+    ))).scalar_one_or_none()
+    visits = (await session.execute(
+        select(Visit)
+        .options(selectinload(Visit.customer).selectinload(Customer.territory),
+                 selectinload(Visit.customer).selectinload(Customer.area))
+        .where(Visit.employee_id == employee.id, or_(
+            and_(Visit.check_in_at >= start_dt, Visit.check_in_at <= end_dt),
+            and_(Visit.check_in_at.is_(None), Visit.scheduled_at >= start_dt, Visit.scheduled_at <= end_dt),
+        ))
+        .order_by(func.coalesce(Visit.check_in_at, Visit.scheduled_at).asc(), Visit.id.asc())
+    )).scalars().all()
+    rows = []
+    for v in visits:
+        c = v.customer
+        dur = None
+        if v.check_in_at and v.check_out_at and v.check_out_at >= v.check_in_at:
+            dur = int((v.check_out_at - v.check_in_at).total_seconds() // 60)
+        status = v.status.value if hasattr(v.status, 'value') else str(v.status)
+        rows.append(EmployeeDayVisitRow(
+            visit_id=v.id, customer_id=v.customer_id, outlet_name=c.name if c else '',
+            outlet_code=c.outlet_code if c else None, outlet_address=c.address if c else None,
+            area_name=c.area.name if c and c.area else None,
+            zone_name=c.territory.name if c and c.territory else None,
+            visit_type=v.visit_type.value if hasattr(v.visit_type, 'value') else str(v.visit_type),
+            status=status, completed=status == VisitStatus.COMPLETED.value,
+            scheduled_at=v.scheduled_at, check_in_at=v.check_in_at, check_out_at=v.check_out_at,
+            duration_minutes=dur,
+            check_in_confidence=getattr(v, 'check_in_confidence', None),
+            check_out_gps_status=getattr(v, 'check_out_gps_status', None),
+            check_out_source=getattr(v, 'check_out_source', None),
+        ))
+    summary = await compute_daily_activity_summary(employee.id, target_date, session)
+    return EmployeeDayVisitsResponse(
+        employee_id=employee.id, employee_name=employee.full_name, employee_code=employee.employee_code,
+        work_date=target_date, timezone='Asia/Kolkata',
+        session=WorkSessionRead.model_validate(work_session) if work_session else None,
+        summary=summary, visits=rows,
+        completed_count=sum(1 for r in rows if r.completed),
+        open_count=sum(1 for r in rows if r.status == VisitStatus.IN_PROGRESS.value),
+        outlets_visited=len({r.customer_id for r in rows if r.check_in_at}),
     )

@@ -371,18 +371,25 @@ async def _apply_tally_open_bills(session: AsyncSession, ids: list[uuid.UUID], o
     from app.models.invoice import Invoice, InvoiceSource
     from app.models.tally_ledger import TallyOpenBill, TallySnapshotRun
 
-    run = (await session.execute(
-        select(TallySnapshotRun).where(TallySnapshotRun.kind == "BILLS", TallySnapshotRun.status == "COMPLETE")
-        .order_by(TallySnapshotRun.as_of_date.desc(), TallySnapshotRun.completed_at.desc()).limit(1)
-    )).scalar_one_or_none()
-    if run is None:
+    # 3.5: each invoice is settled by the latest complete Bills Receivable snapshot of ITS OWN Tally company
+    # (SGRG Services / SGRG Technologies); an invoice keyed in after that snapshot keeps its allocation figure.
+    from sqlalchemy import and_, or_
+    from app.services.tally_company_service import latest_bill_runs
+    runs = await latest_bill_runs(session)
+    if not runs:
         return
+    run_ids = [r.id for r in runs]
+    in_snapshot = or_(*[
+        and_(Invoice.company_guid.is_(None) if r.company_guid is None else Invoice.company_guid == r.company_guid,
+             Invoice.created_at <= r.started_at)
+        for r in runs
+    ])
     rows = (await session.execute(
         select(Invoice.id, Invoice.customer_id, Invoice.tally_bill_name, Invoice.amount, Invoice.invoice_date)
         .join(Customer, Customer.id == Invoice.customer_id)
         .where(
             Invoice.id.in_(ids), Invoice.source == InvoiceSource.TALLY, Invoice.tally_bill_name.is_not(None),
-            Invoice.created_at <= run.started_at, Customer.tally_is_debtor.is_(True),
+            in_snapshot, Customer.tally_is_debtor.is_(True),
         )
     )).all()
     if not rows:
@@ -399,7 +406,7 @@ async def _apply_tally_open_bills(session: AsyncSession, ids: list[uuid.UUID], o
     by_date: dict[tuple[uuid.UUID, str, object], Decimal] = {}
     for cid, name, bdate, amt in (await session.execute(
         select(TallyOpenBill.customer_id, TallyOpenBill.bill_name, TallyOpenBill.bill_date, func.sum(TallyOpenBill.pending_amount))
-        .where(TallyOpenBill.as_of_date == run.as_of_date, TallyOpenBill.customer_id.in_(customers))
+        .where(TallyOpenBill.snapshot_id.in_(run_ids), TallyOpenBill.customer_id.in_(customers))
         .group_by(TallyOpenBill.customer_id, TallyOpenBill.bill_name, TallyOpenBill.bill_date)
     )).all():
         amt = amt or Decimal("0.00")
@@ -413,7 +420,7 @@ async def _apply_tally_open_bills(session: AsyncSession, ids: list[uuid.UUID], o
         select(Invoice.id, Invoice.customer_id, Invoice.tally_bill_name, Invoice.amount, Invoice.invoice_date)
         .where(
             Invoice.customer_id.in_(customers), Invoice.tally_bill_name.in_(names),
-            Invoice.source == InvoiceSource.TALLY, Invoice.created_at <= run.started_at,
+            Invoice.source == InvoiceSource.TALLY, in_snapshot,
         )
     )).all()
 

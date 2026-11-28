@@ -49,6 +49,8 @@ class TallyDebtorLedger(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id", ondelete="RESTRICT"), index=True)
     tally_guid: Mapped[str] = mapped_column(String(255), unique=True)
+    # 3.5: the Tally company the row came from (SGRG Services / SGRG Technologies); NULL = not from Tally.
+    company_guid: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(150))
     parent_group: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     aliases: Mapped[Optional[list[str]]] = mapped_column(JSONB, nullable=True)
