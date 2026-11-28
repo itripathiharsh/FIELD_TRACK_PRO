@@ -60,7 +60,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = false, onClose }) => 
     ] },
     { id: 'outlets', title: 'Outlets', items: [
       { name: 'Customers',            path: '/customers', icon: Building2,       roles: ['ADMIN'] },
-      { name: 'Outlet Verification',  path: '/customers/outlet-verification', icon: Camera, roles: ['ADMIN'] },
+      { name: 'Outlet Approvals',     path: '/customers/outlet-verification', icon: Camera, roles: ['ADMIN'] },
       { name: 'Outlet Mapping',       path: '/customers/outlet-mapping', icon: Link2, roles: ['ADMIN'] },
       { name: 'FOS Assignments',      path: '/customers/fos-assignments', icon: UserCheck, roles: ['ADMIN'] },
       { name: 'Customer Requirements',path: '/requirements', icon: ClipboardList, roles: ['ADMIN'] },

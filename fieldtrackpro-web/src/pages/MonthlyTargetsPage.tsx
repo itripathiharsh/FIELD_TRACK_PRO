@@ -10,6 +10,7 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { ErrorBanner } from '../components/ui/ErrorBanner';
 import { TargetOverview } from '../components/targets/TargetOverview';
+import { GoalsPanel } from '../components/targets/GoalsPanel';
 import { formatMoney } from '../utils/money';
 import { istToday } from '../utils/ist';
 
@@ -164,7 +165,7 @@ export const MonthlyTargetsPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Monthly Targets" subtitle="Party-wise sales and collection targets per field officer, with achievement from Tally" />
+      <PageHeader title="Monthly Targets" subtitle="Monthly / weekly goals per field officer, party-wise targets to reach them, and achievement from Tally" />
 
       <Card variant="flat">
         <div className="flex flex-wrap items-end gap-3">
@@ -223,6 +224,8 @@ export const MonthlyTargetsPage: React.FC = () => {
           </table>
         </Card>
       )}
+
+      <GoalsPanel month={month} employeeId={fos} onSaved={() => void load()} />
 
       <TargetOverview summary={summary} showFosTable={!fos && summary?.scope !== 'FOS'} />
 

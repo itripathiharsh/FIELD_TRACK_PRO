@@ -10,8 +10,6 @@ import { Select } from '../components/ui/Select';
 import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorBanner } from '../components/ui/ErrorBanner';
 import { MapPicker } from '../components/ui/MapPicker';
-import { LocationApprovalsQueue } from '../components/customers/LocationApprovalsQueue';
-import { NewOutletApprovalsQueue } from '../components/customers/NewOutletApprovalsQueue';
 import { OutletPhotoChip } from '../components/outlet-proofs/OutletPhotoChip';
 import { BrandSelect } from '../components/ui/BrandSelect';
 import { apiClient, ApiError } from '../api/client';
@@ -36,11 +34,13 @@ const emptyForm = {
 
 export const CustomersPage: React.FC = () => {
   const navigate = useNavigate();
-  // ?tab=newOutlets / ?tab=approvals opens that tab directly (links from Outlet Verification).
-  const [activeTab, setActiveTab] = useState<'directory' | 'approvals' | 'newOutlets'>(() => {
+  // 3.5: new shops and location changes are reviewed on Outlet Approvals; old ?tab= links are sent there.
+  useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    return t === 'newOutlets' || t === 'approvals' ? t : 'directory';
-  });
+    if (t === 'newOutlets' || t === 'approvals') {
+      navigate(`/customers/outlet-verification?tab=${t === 'newOutlets' ? 'new' : 'locations'}`, { replace: true });
+    }
+  }, [navigate]);
   const [pendingProposalsCount, setPendingProposalsCount] = useState(0);
   const [pendingProspectsCount, setPendingProspectsCount] = useState(0);
   const [tallyActionError, setTallyActionError] = useState<string | null>(null);
@@ -586,45 +586,20 @@ export const CustomersPage: React.FC = () => {
         }
       />
 
-      {/* Tab Switcher */}
-      <div className="flex items-center gap-2 border-b border-outline-variant pb-2">
-        <button
-          onClick={() => setActiveTab('directory')}
-          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-            activeTab === 'directory'
-              ? 'bg-primary text-on-primary shadow-xs'
-              : 'bg-surface text-on-surface-variant hover:text-on-surface'
-          }`}
-        >
+      {/* Outlet list; field submissions (new shops, location changes) are reviewed on Outlet Approvals (3.5). */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant pb-2">
+        <span className="px-4 py-2 text-xs font-bold rounded-lg bg-primary text-on-primary shadow-xs">
           Outlets Directory ({totalCount})
-        </button>
+        </span>
         <button
-          onClick={() => setActiveTab('newOutlets')}
-          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-2 ${
-            activeTab === 'newOutlets'
-              ? 'bg-primary text-on-primary shadow-xs'
-              : 'bg-surface text-on-surface-variant hover:text-on-surface'
-          }`}
+          onClick={() => navigate('/customers/outlet-verification?tab=new')}
+          className="px-4 py-2 text-xs font-bold rounded-lg bg-surface text-on-surface-variant hover:text-on-surface flex items-center gap-2 cursor-pointer"
+          data-testid="customers-approvals-link"
         >
-          <span>New Outlet Approvals</span>
-          {pendingProspectsCount > 0 && (
+          <span>Outlet Approvals</span>
+          {pendingProspectsCount + pendingProposalsCount > 0 && (
             <span className="px-2 py-0.5 text-[11px] font-black rounded-full bg-amber-400 text-amber-950">
-              {pendingProspectsCount}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => setActiveTab('approvals')}
-          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-2 ${
-            activeTab === 'approvals'
-              ? 'bg-primary text-on-primary shadow-xs'
-              : 'bg-surface text-on-surface-variant hover:text-on-surface'
-          }`}
-        >
-          <span>Location Approvals Queue</span>
-          {pendingProposalsCount > 0 && (
-            <span className="px-2 py-0.5 text-[11px] font-black rounded-full bg-amber-400 text-amber-950">
-              {pendingProposalsCount}
+              {pendingProspectsCount + pendingProposalsCount} pending
             </span>
           )}
         </button>
@@ -633,11 +608,7 @@ export const CustomersPage: React.FC = () => {
       {error && <ErrorBanner message={error} />}
       {tallyActionError && <ErrorBanner message={tallyActionError} onRetry={() => setTallyActionError(null)} />}
 
-      {activeTab === 'newOutlets' ? (
-        <NewOutletApprovalsQueue onProspectReviewed={fetchPendingProspectsCount} />
-      ) : activeTab === 'approvals' ? (
-        <LocationApprovalsQueue onProposalReviewed={fetchPendingProposalsCount} />
-      ) : (
+      {(
         <>
           {/* Filter Bar */}
           <div className="flex flex-wrap items-center gap-space-3 bg-surface p-space-4 rounded-xl border border-surface-container-highest shadow-xs">

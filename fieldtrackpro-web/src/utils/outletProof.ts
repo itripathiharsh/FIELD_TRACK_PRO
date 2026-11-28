@@ -86,7 +86,7 @@ export function outletProofErrorMessage(err: unknown): string {
       case 'OUTLET_PROOF_NOT_PENDING':
         return 'This proof was already reviewed by someone else. The list has been refreshed.';
       case 'OUTLET_PROOF_PROSPECT_PENDING':
-        return 'This photo belongs to a new-outlet request. Approve or reject the request in Customers > New Outlet Approvals; its location and photo follow that decision.';
+        return 'This photo belongs to a new-outlet request. Approve or reject the request in Outlet Approvals > New Shops; its location and photo follow that decision.';
       case 'OUTLET_PROOF_NOT_FOUND':
         return 'This proof no longer exists. The list has been refreshed.';
       default:

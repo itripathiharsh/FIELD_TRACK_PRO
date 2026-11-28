@@ -101,6 +101,24 @@ export function TargetOverview({ summary, loading, showFosTable }: Props) {
         {t && <span className="text-[11px] text-on-surface-variant">{t.outlets} outlets · {t.fos} FOS with targets</span>}
       </div>
 
+      {summary?.goals && summary.goals.fos_with_goal > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="target-goal-line">
+          {[
+            { k: 'Sales goal', goal: summary.goals.sales_goal, ach: summary.goals.sales_achieved, rem: summary.goals.sales_remaining, p: summary.goals.sales_pct },
+            { k: 'Collection goal', goal: summary.goals.collection_goal, ach: summary.goals.collection_achieved, rem: summary.goals.collection_remaining, p: summary.goals.collection_pct },
+          ].map((g) => (
+            <div key={g.k} className="rounded-xl bg-surface-container-low p-3 space-y-1.5">
+              <div className="flex items-baseline justify-between text-xs">
+                <span className="font-semibold uppercase tracking-wider text-on-surface">{g.k} ({summary.goals!.fos_with_goal} FOS)</span>
+                <span className="font-bold text-primary">{pctLabel(g.p)}</span>
+              </div>
+              <Progress pct={g.p} />
+              <div className="text-[11px] text-on-surface-variant">Goal {formatMoney(g.goal)} · Achieved {formatMoney(g.ach)} · Remaining {formatMoney(g.rem)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {loading && !summary ? (
         <p className="text-sm text-on-surface-variant">Loading targets…</p>
       ) : !t || t.targets === 0 ? (

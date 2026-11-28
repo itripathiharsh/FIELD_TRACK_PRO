@@ -20,7 +20,8 @@ const STATUS_FILTERS: { value: OutletProofStatusFilter; label: string }[] = [
 ];
 
 /** Admin review queue for live outlet proofs (photo + GPS captured at the same click). */
-export const OutletVerificationPage: React.FC = () => {
+/** ``embedded``: shown as the "Photo / GPS Proofs" tab of Outlet Approvals (no page header of its own). */
+export const OutletVerificationPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const [status, setStatus] = useState<OutletProofStatusFilter>('PENDING');
   const [kind, setKind] = useState<OutletProofKind | ''>('');
   const [search, setSearch] = useState('');
@@ -104,15 +105,23 @@ export const OutletVerificationPage: React.FC = () => {
 
   return (
     <div className="space-y-space-6 max-w-7xl mx-auto">
-      <PageHeader
-        title="Outlet Verification"
-        subtitle="Review live outlet photos together with the GPS point captured at the same moment."
-        actions={
-          <Button variant="outline" size="md" icon={RefreshCw} onClick={() => void load()} isLoading={isLoading}>
+      {embedded ? (
+        <div className="flex justify-end">
+          <Button variant="outline" size="sm" icon={RefreshCw} onClick={() => void load()} isLoading={isLoading}>
             Refresh
           </Button>
-        }
-      />
+        </div>
+      ) : (
+        <PageHeader
+          title="Outlet Verification"
+          subtitle="Review live outlet photos together with the GPS point captured at the same moment."
+          actions={
+            <Button variant="outline" size="md" icon={RefreshCw} onClick={() => void load()} isLoading={isLoading}>
+              Refresh
+            </Button>
+          }
+        />
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1 bg-surface-container p-1 rounded-lg border border-outline-variant" role="group" aria-label="Status filter">

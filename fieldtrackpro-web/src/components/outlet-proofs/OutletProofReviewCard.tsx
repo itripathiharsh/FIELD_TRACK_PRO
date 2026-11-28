@@ -183,10 +183,10 @@ export const OutletProofReviewCard: React.FC<OutletProofReviewCardProps> = ({
               together); rejecting it rejects the request and this photo, and the employee is told why. The approval rules are unchanged.
             </p>
             <Link
-              to="/customers?tab=newOutlets"
+              to="/customers/outlet-verification?tab=new"
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-bold"
             >
-              Review in New Outlet Approvals
+              Review in New Shops
             </Link>
           </div>
         )}

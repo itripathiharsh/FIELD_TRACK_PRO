@@ -31,7 +31,7 @@ describe('/customers/outlet-verification route guard', () => {
     const spy = mockApi({ ...baseRoutes(EMPLOYEE_USER), '/api/v1/visits/me/today': [] });
     renderApp('/customers/outlet-verification');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/not authorized/i));
-    expect(screen.queryByText('Outlet Verification')).not.toBeInTheDocument();
+    expect(screen.queryByText('Outlet Approvals')).not.toBeInTheDocument();
     expect(spy.mock.calls.some((c) => String(c[0]).includes('/outlet-proofs'))).toBe(false);
   });
 
@@ -40,7 +40,7 @@ describe('/customers/outlet-verification route guard', () => {
     mockApi({ ...baseRoutes(EMPLOYEE_USER), '/api/v1/visits/me/today': [] });
     renderApp('/');
     await waitFor(() => expect(screen.getByText('Employee Portal')).toBeInTheDocument());
-    expect(screen.queryByText('Outlet Verification')).not.toBeInTheDocument();
+    expect(screen.queryByText('Outlet Approvals')).not.toBeInTheDocument();
   });
 
   it('ADMIN reaches the page and sees the sidebar entry', async () => {
@@ -57,9 +57,9 @@ describe('/customers/outlet-verification route guard', () => {
     });
     vi.spyOn(apiClient, 'getOutletProofImageUrl').mockResolvedValue('blob:x');
     renderApp('/customers/outlet-verification');
-    expect(await screen.findByRole('heading', { name: 'Outlet Verification' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Outlet Approvals' })).toBeInTheDocument();
     expect(await screen.findByText('Acme Industrial')).toBeInTheDocument();
-    expect(screen.getAllByText('Outlet Verification').length).toBeGreaterThanOrEqual(2); // sidebar + page title
+    expect(screen.getAllByText('Outlet Approvals').length).toBeGreaterThanOrEqual(2); // sidebar + page title (3.5 merged page)
   });
 });
 

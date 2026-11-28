@@ -132,7 +132,7 @@ describe('OutletVerificationPage', () => {
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: APPROVE_BTN }));
     await userEvent.click(await screen.findByRole('button', { name: /confirm approval/i }));
-    expect(await screen.findByText(/approve or reject the request in Customers > New Outlet Approvals/i)).toBeInTheDocument();
+    expect(await screen.findByText(/approve or reject the request in Outlet Approvals > New Shops/i)).toBeInTheDocument();
   });
 
   it('shows a friendly message on 404', async () => {
@@ -166,8 +166,8 @@ describe('OutletVerificationPage', () => {
     // No approve / reject on the photo alone: the request decides both together.
     expect(screen.queryByRole('button', { name: APPROVE_BTN })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^reject$/i })).not.toBeInTheDocument();
-    const link = screen.getByRole('link', { name: /review in new outlet approvals/i });
-    expect(link).toHaveAttribute('href', '/customers?tab=newOutlets');
+    const link = screen.getByRole('link', { name: /review in new shops/i });
+    expect(link).toHaveAttribute('href', '/customers/outlet-verification?tab=new');
     const actions = screen.getByTestId('prospect-proof-actions');
     expect(actions).toHaveTextContent(/approved\s+together/);
     expect(actions).toHaveTextContent(/rejecting it rejects the request and this photo/);

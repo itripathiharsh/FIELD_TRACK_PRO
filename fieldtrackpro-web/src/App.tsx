@@ -18,6 +18,7 @@ const EmployeesPage = lazy(() => import('./pages/EmployeesPage').then((m) => ({ 
 const TerritoriesPage = lazy(() => import('./pages/TerritoriesPage').then((m) => ({ default: m.TerritoriesPage })));
 const CustomersPage = lazy(() => import('./pages/CustomersPage').then((m) => ({ default: m.CustomersPage })));
 const VisitsPage = lazy(() => import('./pages/VisitsPage').then((m) => ({ default: m.VisitsPage })));
+const OutletApprovalsPage = lazy(() => import('./pages/OutletApprovalsPage').then((m) => ({ default: m.OutletApprovalsPage })));
 const FosDayViewPage = lazy(() => import('./pages/FosDayViewPage').then((m) => ({ default: m.FosDayViewPage })));
 const MonthlyTargetsPage = lazy(() => import('./pages/MonthlyTargetsPage').then((m) => ({ default: m.MonthlyTargetsPage })));
 const VisitDetailsPage = lazy(() => import('./pages/VisitDetailsPage').then((m) => ({ default: m.VisitDetailsPage })));
@@ -43,7 +44,6 @@ const RequirementsPage = lazy(() => import('./pages/RequirementsPage').then((m) 
 const EmployeeDailyLogsPage = lazy(() => import('./pages/EmployeeDailyLogsPage').then((m) => ({ default: m.EmployeeDailyLogsPage })));
 const OutletMappingPage = lazy(() => import('./pages/OutletMappingPage').then((m) => ({ default: m.OutletMappingPage })));
 const FosAssignmentsPage = lazy(() => import('./pages/FosAssignmentsPage').then((m) => ({ default: m.FosAssignmentsPage })));
-const OutletVerificationPage = lazy(() => import('./pages/OutletVerificationPage').then((m) => ({ default: m.OutletVerificationPage })));
 
 /** Suspense + chunk-failure boundary for lazy routes; a navigation clears a previous failure. */
 function LazyRoutes({ children }: { children: React.ReactNode }) {
@@ -70,7 +70,7 @@ function ProtectedApp() {
           <Route path="/territories" element={<AdminRoute><TerritoriesPage /></AdminRoute>} />
           <Route path="/territories/:id" element={<AdminRoute><TerritoryDetailPage /></AdminRoute>} />
           <Route path="/customers" element={<AdminRoute><CustomersPage /></AdminRoute>} />
-          <Route path="/customers/outlet-verification" element={<AdminRoute><OutletVerificationPage /></AdminRoute>} />
+          <Route path="/customers/outlet-verification" element={<AdminRoute><OutletApprovalsPage /></AdminRoute>} />
           <Route path="/customers/outlet-mapping" element={<AdminRoute><OutletMappingPage /></AdminRoute>} />
           <Route path="/customers/fos-assignments" element={<AdminRoute><FosAssignmentsPage /></AdminRoute>} />
           <Route path="/visit-planning" element={<MonthlyVisitPlanningPage />} />

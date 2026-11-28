@@ -2409,8 +2409,35 @@ export interface TargetSummary {
   period: string; locked: boolean; viewer: string; scope: 'FOS' | 'TEAM' | 'COMPANY'; employee_id?: string | null;
   totals: TargetTotals; fos: Array<TargetTotals & { employee_id: string; employee_name?: string | null }>;
   daily: Array<{ date: string; sales: string | null; collection: string | null }>; rules: string;
+  goals?: GoalTotals;
 }
 export interface TargetInput {
   month: string; employee_id: string; customer_id: string; brand?: string | null;
   sales_target: string; current_collection_target: string; old_outstanding_collection_target: string; notes?: string | null;
+}
+
+// ---- Release 3.5: monthly / weekly goals ----
+export interface GoalBlock {
+  set: boolean; sales_goal: string; current_collection_goal: string; old_outstanding_collection_goal: string;
+  collection_goal: string; sales_achieved: string; sales_remaining: string; sales_pct: number | null;
+  collection_achieved: string; current_collection_achieved: string; old_outstanding_collection_achieved: string;
+  unallocated_collection: string; collection_remaining: string; collection_pct: number | null; notes?: string | null;
+}
+export interface GoalRow {
+  employee_id: string; employee_name?: string | null; can_edit: boolean; month: GoalBlock;
+  weeks: Array<GoalBlock & { week: number; start: string; end: string }>;
+  planned: { sales: string; current_collection: string; old_outstanding_collection: string; collection: string; sales_gap: string; collection_gap: string };
+  outlets_counted: number; shared_outlets_not_counted: number;
+}
+export interface GoalTotals {
+  fos_with_goal: number; sales_goal: string; sales_achieved: string; sales_pct: number | null; sales_remaining: string;
+  collection_goal: string; collection_achieved: string; collection_pct: number | null; collection_remaining: string;
+}
+export interface GoalList {
+  period: string; locked: boolean; viewer: string; weeks: Array<{ week: number; start: string; end: string }>;
+  rows: GoalRow[]; totals: GoalTotals; rules: string;
+}
+export interface GoalInput {
+  month: string; employee_id: string; week: number; sales_goal: string; current_collection_goal: string;
+  old_outstanding_collection_goal: string; notes?: string | null;
 }
