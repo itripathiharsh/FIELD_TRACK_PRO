@@ -35,6 +35,8 @@ data class MonthlyPlanUiState(
     val isSaving: Boolean = false,
     val plan: MonthlyVisitPlanDto? = null,
     val analytics: EmployeeMonthlyAnalyticsDto? = null,
+    /** Release 3.5: own Target vs Achievement for [year]/[month] (null = none set / not loaded). */
+    val targets: com.fieldtrackpro.android.data.model.TargetSummaryDto? = null,
     val selectedFilter: String = "ALL", // ALL, PLANNED, COMPLETED
     val calendarView: Boolean = false,
     val selectedDate: String? = null,
@@ -147,14 +149,17 @@ class MonthlyPlanningViewModel(
                 isLoading = true, loadError = null, loadErrorMessage = null, year = year, month = month,
                 // Never show another month's plan (or its numbers) while this one loads or after it fails.
                 plan = if (sameMonth) it.plan else null,
-                analytics = if (sameMonth) it.analytics else null
+                analytics = if (sameMonth) it.analytics else null,
+                targets = if (sameMonth) it.targets else null
             )
         }
         loadJob = viewModelScope.launch {
             val planDeferred = async { planningRepository.getMyPlan(year = year, month = month) }
             val analyticsDeferred = async { planningRepository.getMyMonthAnalytics(year = year, month = month) }
+            val targetsDeferred = async { planningRepository.getMyTargetSummary(year = year, month = month) }
             val planRes = planDeferred.await()
             val analyticsRes = analyticsDeferred.await()
+            val targetsRes = targetsDeferred.await()
 
             when (planRes) {
                 is Resource.Success -> _uiState.update {
@@ -162,6 +167,7 @@ class MonthlyPlanningViewModel(
                         isLoading = false,
                         plan = planRes.data,
                         analytics = (analyticsRes as? Resource.Success)?.data,
+                        targets = (targetsRes as? Resource.Success)?.data,
                         loadError = null,
                         loadErrorMessage = null,
                         loadedForUserId = currentUserId()

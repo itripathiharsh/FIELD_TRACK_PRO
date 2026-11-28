@@ -273,6 +273,7 @@ fun MonthlyPlanContent(
                 }
                 else -> {
                     SummaryCard(ui)
+                    ui.targets?.takeIf { it.totals.targets > 0 }?.let { TargetsCard(it) }
                     FilterRow(ui.selectedFilter, ui.calendarView, onFilter, onToggleCalendar)
                     if (ui.calendarView) {
                         CalendarGrid(ui, onSelectDate)
@@ -775,4 +776,40 @@ private fun VisitActionsSheet(
         confirmButton = { TextButton(onClick = { confirmCancel = false; onCancelVisit() }) { Text("Cancel visit", color = ErrorRed, fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text("Keep") } }
     )
+}
+
+/** Release 3.5: the FOS's own Target vs Achievement for the month (read-only; set by the Team Leader / admin). */
+@Composable
+internal fun TargetsCard(summary: com.fieldtrackpro.android.data.model.TargetSummaryDto) {
+    val t = summary.totals
+    fun rupees(v: String): String = try {
+        val n = java.math.BigDecimal(v).setScale(0, java.math.RoundingMode.HALF_UP)
+        "\u20B9" + java.text.NumberFormat.getIntegerInstance(java.util.Locale("en", "IN")).format(n)
+    } catch (e: Exception) { "\u20B9$v" }
+    androidx.compose.material3.Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = BrandWhite)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("My targets", fontFamily = LeagueSpartanFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = BrandNavy)
+            listOf(
+                Triple("Sales", t.salesPct, listOf(t.salesTarget, t.salesAchieved, t.salesRemaining)),
+                Triple("Collection", t.collectionPct, listOf(t.collectionTarget, t.collectionAchieved, t.collectionRemaining))
+            ).forEach { (label, pctValue, v) ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                        Text(pctValue?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "-", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BrandNavy)
+                    }
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { ((pctValue ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat() },
+                        modifier = Modifier.fillMaxWidth().height(8.dp),
+                        color = BrandNavy, trackColor = Navy50
+                    )
+                    Text("Target ${rupees(v[0])} \u00B7 Achieved ${rupees(v[1])} \u00B7 Remaining ${rupees(v[2])}", fontSize = 12.sp, color = TextSecondary)
+                }
+            }
+            Text("Collection target = current ${rupees(t.currentCollectionTarget)} + old outstanding ${rupees(t.oldOutstandingCollectionTarget)}", fontSize = 12.sp, color = TextSubtle)
+        }
+    }
 }

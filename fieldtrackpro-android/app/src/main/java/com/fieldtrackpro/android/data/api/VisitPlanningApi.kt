@@ -6,6 +6,7 @@ import com.fieldtrackpro.android.data.model.PlannedVisitCreateRequest
 import com.fieldtrackpro.android.data.model.PlannedVisitDto
 import com.fieldtrackpro.android.data.model.PlannedVisitRescheduleRequest
 import com.fieldtrackpro.android.data.model.PlannedVisitUpdateRequest
+import com.fieldtrackpro.android.data.model.TargetSummaryDto
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -16,6 +17,10 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface VisitPlanningApi {
+
+    /** Release 3.5: the signed-in FOS's own Target vs Achievement for a month (YYYY-MM). */
+    @GET("api/v1/targets/summary")
+    suspend fun getMyTargetSummary(@Query("month") month: String): Response<TargetSummaryDto>
 
     @GET("api/v1/visit-planning/my-plan")
     suspend fun getMyPlan(

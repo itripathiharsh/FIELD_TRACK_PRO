@@ -97,6 +97,17 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
         }
     }
 
+    /** Release 3.5: own monthly targets (read-only on the phone). */
+    suspend fun getMyTargetSummary(year: Int, month: Int): Resource<com.fieldtrackpro.android.data.model.TargetSummaryDto> {
+        return try {
+            val response = visitPlanningApi.getMyTargetSummary(String.format(java.util.Locale.US, "%04d-%02d", year, month))
+            if (response.isSuccessful && response.body() != null) Resource.Success(response.body()!!)
+            else Resource.Error("Failed to load targets (${response.code()})", response.code())
+        } catch (e: Exception) {
+            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+        }
+    }
+
     suspend fun getMyMonthAnalytics(year: Int? = null, month: Int? = null): Resource<EmployeeMonthlyAnalyticsDto> {
         return try {
             val response = visitPlanningApi.getMyMonthAnalytics(year = year, month = month)
