@@ -78,3 +78,68 @@ async def get_my_day_dashboard(
     Employee Field Dashboard: My Day operational stats (Assigned Outlets, Today's Visits, Collections, Orders).
     """
     return await dashboard_service.get_employee_day_dashboard(current_user, session)
+
+
+
+# ---------------------------------------------------------------------------
+# Per-user dashboard layout (release 3.5): show / hide / order of KPI cards and sections
+# ---------------------------------------------------------------------------
+from pydantic import BaseModel, Field  # noqa: E402
+
+
+class _Item(BaseModel):
+    id: str = Field(..., min_length=1, max_length=50, pattern=r"^[a-z0-9_\-]+$")
+    visible: bool = True
+
+
+class DashboardLayout(BaseModel):
+    version: int = Field(default=1, ge=1, le=100)
+    kpis: list[_Item] = Field(default_factory=list, max_length=60)
+    sections: list[_Item] = Field(default_factory=list, max_length=60)
+
+
+class DashboardLayoutIn(BaseModel):
+    layout: DashboardLayout
+
+
+AnyRole = Depends(require_role(Role.ADMIN, Role.EMPLOYEE, Role.ACCOUNTANT))
+
+
+@router.get("/preferences", dependencies=[AnyRole])
+async def get_dashboard_preferences(current_user: CurrentUser, session: DbSession):
+    """The signed-in user's saved layout, or {"layout": null} for the default layout."""
+    from app.models.dashboard_preference import DashboardPreference
+    row = await session.get(DashboardPreference, current_user.id)
+    return {"layout": row.layout if row else None, "updated_at": row.updated_at.isoformat() if row else None}
+
+
+@router.put("/preferences", dependencies=[AnyRole])
+async def save_dashboard_preferences(body: DashboardLayoutIn, current_user: CurrentUser, session: DbSession):
+    """Saves the signed-in user's layout (only their own; never shared)."""
+    from app.models.dashboard_preference import DashboardPreference
+    data = body.layout.model_dump()
+    for part in ("kpis", "sections"):          # drop duplicate ids, keep the first
+        seen, kept = set(), []
+        for item in data[part]:
+            if item["id"] not in seen:
+                seen.add(item["id"])
+                kept.append(item)
+        data[part] = kept
+    row = await session.get(DashboardPreference, current_user.id)
+    if row is None:
+        row = DashboardPreference(user_id=current_user.id, layout=data)
+        session.add(row)
+    else:
+        row.layout = data
+    await session.commit()
+    return {"layout": data}
+
+
+@router.delete("/preferences", status_code=204, dependencies=[AnyRole])
+async def reset_dashboard_preferences(current_user: CurrentUser, session: DbSession):
+    """Back to the default layout."""
+    from app.models.dashboard_preference import DashboardPreference
+    row = await session.get(DashboardPreference, current_user.id)
+    if row is not None:
+        await session.delete(row)
+        await session.commit()

@@ -220,7 +220,8 @@ async def record_heartbeat(
 async def get_integration_status(session: AsyncSession) -> TallyIntegrationStatusResponse:
     """Returns live connection, agent heartbeat, and sync statistics."""
     # Find latest active SyncAgent
-    stmt = select(SyncAgent).order_by(SyncAgent.updated_at.desc()).limit(1)
+    # The active agent first (the same one the health monitor checks); a deactivated agent only if none is active.
+    stmt = select(SyncAgent).order_by(SyncAgent.is_active.desc(), SyncAgent.updated_at.desc()).limit(1)
     agent = (await session.execute(stmt)).scalar_one_or_none()
 
     # Query counts of Tally records

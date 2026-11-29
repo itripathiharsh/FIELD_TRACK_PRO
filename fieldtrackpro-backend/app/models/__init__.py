@@ -73,6 +73,7 @@ from app.models.tally_company import TallyCompany
 from app.models.monthly_target import MonthlyTarget, MonthlyTargetAudit
 from app.models.monthly_goal import MonthlyGoal
 from app.models.planning_target import CompanyTarget, TeamLeaderTarget
+from app.models.dashboard_preference import DashboardPreference
 
 
 
