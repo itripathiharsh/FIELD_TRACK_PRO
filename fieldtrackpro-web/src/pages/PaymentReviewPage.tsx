@@ -22,12 +22,15 @@ import { formatMoney as formatCurrency, parseAmountToPaise, paiseToAmountString,
 export const PaymentReviewPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const initialStuck = searchParams.get('stuck') === 'true';
+  // ?tally=AWAITING_TALLY (dashboard "verified collections not yet in Tally") opens exactly those collections.
+  const tallyParam = searchParams.get('tally');
+  const initialTally = (['AWAITING_TALLY', 'POSTED', 'FAILED'] as string[]).includes(tallyParam || '') ? (tallyParam as TallyStatus) : '';
   const [payments, setPayments] = useState<Payment[]>([]);
-  // A "stuck" deep link (from the dashboard) only makes sense among verified payments.
+  // A "stuck" or Tally-status deep link only makes sense among verified payments.
   const [statusFilter, setStatusFilter] = useState<PaymentStatus | ''>(
-    initialStuck ? 'VERIFIED' : 'PENDING_VERIFICATION',
+    initialStuck || initialTally ? 'VERIFIED' : 'PENDING_VERIFICATION',
   );
-  const [tallyFilter, setTallyFilter] = useState<TallyStatus | ''>('');
+  const [tallyFilter, setTallyFilter] = useState<TallyStatus | ''>(initialTally);
   const [stuckOnly, setStuckOnly] = useState(initialStuck);
   const [verifyBankRef, setVerifyBankRef] = useState('');
   const [verifyBankDate, setVerifyBankDate] = useState('');

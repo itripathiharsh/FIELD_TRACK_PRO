@@ -205,6 +205,12 @@ describe('PaymentReviewPage - Tally lifecycle & bank verification', () => {
     expect(apiClient.getPaymentReviewQueue).toHaveBeenCalledWith('VERIFIED', { tally_status: undefined, stuck: true });
   });
 
+  it('opens exactly the verified collections awaiting Tally from the dashboard link (?tally=AWAITING_TALLY)', async () => {
+    renderWithProviders(<PaymentReviewPage />, { route: '/payments?tally=AWAITING_TALLY' });
+    await screen.findByText('Awaiting Outlet');
+    expect(apiClient.getPaymentReviewQueue).toHaveBeenCalledWith('VERIFIED', { tally_status: 'AWAITING_TALLY', stuck: undefined });
+  });
+
   it('retries a failed Tally post after confirmation and refreshes the row', async () => {
     (apiClient.retryPaymentTally as ReturnType<typeof vi.fn>).mockResolvedValue({
       ...FAILED, tally_status: 'AWAITING_TALLY', tally_error: null, tally_stuck: false,

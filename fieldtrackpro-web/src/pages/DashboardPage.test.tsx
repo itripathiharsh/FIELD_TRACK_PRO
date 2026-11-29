@@ -281,7 +281,7 @@ describe('DashboardPage - Tally collection split', () => {
     expect(split).toHaveTextContent('₹500');
     expect(split).toHaveTextContent('Verified, awaiting Tally');
     expect(split).toHaveTextContent('₹200');
-    expect(screen.getByRole('button', { name: /awaiting tally - review stuck posts/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /verified collections awaiting tally/i })).toBeInTheDocument();
   });
 });
 

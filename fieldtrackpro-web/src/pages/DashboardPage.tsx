@@ -593,7 +593,7 @@ export const DashboardPage: React.FC = () => {
       id: 'awaiting-tally', tone: 'warn',
       title: `${formatCurrency(dashboardBI.kpis.total_collection_verified_awaiting_tally)} of verified collections not yet in Tally`,
       detail: 'Outstanding goes down only once these receipts are posted in Tally.',
-      action: { label: 'Review stuck posts', ariaLabel: 'Collections awaiting Tally - review stuck posts', onClick: () => navigate('/payments?stuck=true') },
+      action: { label: 'See these collections', ariaLabel: 'See the verified collections awaiting Tally', onClick: () => navigate('/payments?tally=AWAITING_TALLY') },
     });
   }
   if (isAdmin && fieldOverview) {
