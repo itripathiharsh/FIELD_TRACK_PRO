@@ -2056,6 +2056,19 @@ export class ApiClient {
     return this.request(`/api/v1/reports/analytics/fos?${q.toString()}`);
   }
 
+  /** 3.5: the signed-in user's own dashboard layout (null = default). */
+  async getDashboardPreferences(): Promise<{ layout: import('../components/dashboard/registry').DashboardLayout | null }> {
+    return this.request('/api/v1/dashboard/preferences');
+  }
+
+  async saveDashboardPreferences(layout: import('../components/dashboard/registry').DashboardLayout): Promise<{ layout: import('../components/dashboard/registry').DashboardLayout }> {
+    return this.request('/api/v1/dashboard/preferences', { method: 'PUT', body: JSON.stringify({ layout }) });
+  }
+
+  async resetDashboardPreferences(): Promise<void> {
+    await this.request('/api/v1/dashboard/preferences', { method: 'DELETE' });
+  }
+
   async getBrandFilterOptions(includeInactive = false): Promise<import('../utils/biFilters').BrandFilterOption[]> {
     return this.request(`/api/v1/brands/filter-options${includeInactive ? '?include_inactive_brands=true' : ''}`);
   }

@@ -42,6 +42,15 @@ function summary(k: Partial<Record<string, number>> = {}) {
   };
 }
 
+/** A saved layout that also shows the cards hidden by default (field team, outlets, Tally split). */
+const ALL_CARDS = {
+  layout: {
+    version: 1,
+    kpis: ['field_team', 'outlets', 'visits', 'geo', 'sales', 'collection', 'outstanding', 'overdue90', 'tally_split'].map((id) => ({ id, visible: true })),
+    sections: [],
+  },
+};
+
 describe('DashboardPage - admin', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -55,13 +64,14 @@ describe('DashboardPage - admin', () => {
       '/api/v1/customers': [CUSTOMER],
       '/api/v1/employees': [EMPLOYEE],
       '/api/v1/dashboard/summary': summary({ total_employees: 1, total_outlets: 1, total_visits: 1 }),
+      '/api/v1/dashboard/preferences': ALL_CARDS,
     });
 
     renderWithProviders(<DashboardPage />);
 
     // Wait for the data to land, not merely for the card to mount.
     await waitFor(() => {
-      const card = screen.getByText('Field Representatives').closest('div.rounded-xl');
+      const card = screen.getByText('Field Representatives', { selector: 'span' }).closest('div.rounded-xl');
       expect(card?.querySelector('.font-headline-lg')?.textContent).toBe('1');
     });
 
@@ -74,7 +84,7 @@ describe('DashboardPage - admin', () => {
     // read from the card's own value element rather than the whole card text,
     // so an unrelated digit in the subtitle cannot satisfy the assertion.
     for (const label of ['Field Representatives', 'Customer Accounts', 'Visits']) {
-      const card = screen.getByText(label).closest('div.rounded-xl');
+      const card = screen.getByText(label, { selector: 'span' }).closest('div.rounded-xl');
       expect(card, `metric card "${label}" should render`).not.toBeNull();
       const value = card!.querySelector('.font-headline-lg');
       expect(value, `metric card "${label}" should show a value`).not.toBeNull();
@@ -89,6 +99,7 @@ describe('DashboardPage - admin', () => {
       '/api/v1/customers': [],
       '/api/v1/employees': [],
       '/api/v1/dashboard/summary': summary(),
+      '/api/v1/dashboard/preferences': ALL_CARDS,
     });
 
     renderWithProviders(<DashboardPage />);
@@ -106,11 +117,12 @@ describe('DashboardPage - admin', () => {
       '/api/v1/customers': [],
       '/api/v1/employees': [],
       '/api/v1/dashboard/summary': () => json({ error: { code: 'BOOM', message: 'database unavailable' } }, 500),
+      '/api/v1/dashboard/preferences': ALL_CARDS,
     });
     renderWithProviders(<DashboardPage />);
     await waitFor(() => expect(screen.getByText(/Executive dashboard figures could not be loaded/i)).toBeInTheDocument());
     for (const label of ['Field Representatives', 'Customer Accounts', 'Visits']) {
-      const card = screen.getByText(label).closest('div.rounded-xl');
+      const card = screen.getByText(label, { selector: 'span' }).closest('div.rounded-xl');
       expect(card!.querySelector('.font-headline-lg')!.textContent).toBe('—');
     }
   });
@@ -189,10 +201,11 @@ describe('DashboardPage - admin', () => {
         if (!bucket && slowUnfiltered) await new Promise((r) => setTimeout(r, 300));
         return json(summary({ total_outlets: bucket ? 7 : 99, total_employees: 1 }));
       },
+      '/api/v1/dashboard/preferences': ALL_CARDS,
     });
     renderWithProviders(<DashboardPage />);
     const outlets = () =>
-      screen.getByText('Customer Accounts').closest('div.rounded-xl')!.querySelector('.font-headline-lg')!.textContent;
+      screen.getByText('Customer Accounts', { selector: 'span' }).closest('div.rounded-xl')!.querySelector('.font-headline-lg')!.textContent;
     await waitFor(() => expect(outlets()).toBe('99'));
     slowUnfiltered = true;
     window.dispatchEvent(new Event('focus'));          // starts an unfiltered refetch that answers late
@@ -259,6 +272,7 @@ describe('DashboardPage - Tally collection split', () => {
         period: 'LIVE', is_historical: false, kpis, brand_breakdown: [], fos_breakdown: [],
         zone_breakdown: [], area_breakdown: [], ageing_distribution: {}, recent_exceptions: [],
       },
+      '/api/v1/dashboard/preferences': ALL_CARDS,
     });
 
     renderWithProviders(<DashboardPage />);
