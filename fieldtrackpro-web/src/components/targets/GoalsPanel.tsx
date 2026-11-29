@@ -26,6 +26,8 @@ interface Props {
    *  a Team Leader's FOS are shown under that Team Leader, so nothing is listed twice). */
   onlyEmployeeIds?: string[] | null;
   title?: string;
+  /** When set, the table is read-only and this explains why (e.g. no team target assigned yet). */
+  lockedReason?: string | null;
 }
 
 /**
@@ -33,7 +35,7 @@ interface Props {
  * 15-21, 22-28, 29-end). Set by an admin or the officer's Team Leader; the officer sees it read-only and plans
  * outlet targets towards it ("planned vs goal").
  */
-export function GoalsPanel({ month, employeeId, onSaved, cap, onlyEmployeeIds, title }: Props) {
+export function GoalsPanel({ month, employeeId, onSaved, cap, onlyEmployeeIds, title, lockedReason }: Props) {
   const [data, setData] = useState<GoalList | null>(null);
   const [edits, setEdits] = useState<Record<string, Vals>>({});
   const [busy, setBusy] = useState(false);
@@ -47,7 +49,8 @@ export function GoalsPanel({ month, employeeId, onSaved, cap, onlyEmployeeIds, t
     try {
       const raw = await apiClient.getGoals(month, employeeId || undefined);
       const keep = onlyEmployeeIds && !employeeId ? new Set(onlyEmployeeIds) : null;
-      const d = keep ? { ...raw, rows: raw.rows.filter((r) => keep.has(r.employee_id)) } : raw;
+      const kept = keep ? { ...raw, rows: raw.rows.filter((r) => keep.has(r.employee_id)) } : raw;
+      const d = lockedReason ? { ...kept, rows: kept.rows.map((r) => ({ ...r, can_edit: false })) } : kept;
       setData(d);
       const e: Record<string, Vals> = {};
       for (const r of d.rows) {
@@ -63,7 +66,7 @@ export function GoalsPanel({ month, employeeId, onSaved, cap, onlyEmployeeIds, t
       setError(err instanceof Error ? err.message : 'Could not load goals');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [month, employeeId, (onlyEmployeeIds || []).join(',')]);
+  }, [month, employeeId, (onlyEmployeeIds || []).join(','), lockedReason]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -204,7 +207,7 @@ export function GoalsPanel({ month, employeeId, onSaved, cap, onlyEmployeeIds, t
           </div>
         ) : (
           <span className="text-[11px] text-on-surface-variant">
-            {data?.locked ? 'Month closed: targets are locked.' : 'Read only - your target is assigned by your Team Leader (or the admin).'}
+            {data?.locked ? 'Month closed: targets are locked.' : lockedReason || 'Read only - your target is assigned by your Team Leader (or the admin).'}
           </span>
         )}
       </div>

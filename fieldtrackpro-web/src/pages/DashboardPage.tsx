@@ -29,7 +29,7 @@ import {
   EmployeeMonthlyAnalytics,
   TallyIntegrationStatus,
 } from '../types';
-import type { TargetPlan, TargetRow, TargetSummary } from '../types';
+import type { SystemAlert, TargetPlan, TargetRow, TargetSummary } from '../types';
 import { generatePDFContent } from '../utils/pdf-report';
 import { formatMoney as formatCurrency } from '../utils/money';
 import { formatIstDate, formatIstDateTime, istToday } from '../utils/ist';
@@ -89,6 +89,7 @@ export const DashboardPage: React.FC = () => {
   const [targetSummary, setTargetSummary] = useState<TargetSummary | null>(null);
   const [targetLoaded, setTargetLoaded] = useState(false);
   const [teamPlan, setTeamPlan] = useState<TargetPlan | null>(null);
+  const [systemAlerts, setSystemAlerts] = useState<SystemAlert[]>([]);
   const [outletRows, setOutletRows] = useState<TargetRow[]>([]);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [biUnavailable, setBiUnavailable] = useState(false);
@@ -566,6 +567,17 @@ export const DashboardPage: React.FC = () => {
     return () => { live = false; };
   }, [role, targetMonth]);
 
+  // Open monitoring alerts (admin): shown in the strip below instead of the app-wide banner.
+  useEffect(() => {
+    if (!isAdmin) return;
+    let live = true;
+    const load = () => apiClient.getSystemAlerts('active', 50)
+      .then((a) => { if (live) setSystemAlerts(a || []); }).catch(() => undefined);
+    void load();
+    const t = setInterval(load, 120_000);
+    return () => { live = false; clearInterval(t); };
+  }, [isAdmin]);
+
   // ------------------------------------------------------------------ needs attention (always shown)
   const tally = tallyState(tallyStatus);
   const attention: AttentionItem[] = [];
@@ -586,6 +598,17 @@ export const DashboardPage: React.FC = () => {
       id: 'tally', tone: tally.tone, title: tally.title,
       detail: <>{tally.detail}{tallyStatus?.tally_company_name ? <> · Company: <b>{tallyStatus.tally_company_name}</b></> : null}</>,
       action: isAdmin ? { label: 'Details', onClick: () => navigate('/system-health') } : undefined,
+    });
+  }
+  // Other open system alerts (the agent-heartbeat alert is exactly what the Tally card above already says).
+  const otherAlerts = systemAlerts.filter((a) => a.status !== 'RESOLVED' && a.alert_key !== 'tally_agent_heartbeat');
+  if (isAdmin && otherAlerts.length > 0) {
+    const urgent = otherAlerts.filter((a) => a.severity === 'CRITICAL').length;
+    attention.push({
+      id: 'system', tone: urgent ? 'bad' : 'warn',
+      title: `System health: ${urgent ? `${urgent} urgent` : ''}${urgent && otherAlerts.length > urgent ? ', ' : ''}${otherAlerts.length > urgent ? `${otherAlerts.length - urgent} warning${otherAlerts.length - urgent === 1 ? '' : 's'}` : ''}`,
+      detail: otherAlerts.slice(0, 3).map((a) => a.title).join(' · ') + (otherAlerts.length > 3 ? ` · and ${otherAlerts.length - 3} more` : ''),
+      action: { label: 'System Health', onClick: () => navigate('/system-health') },
     });
   }
   if (isAdmin && dashboardBI && Number(dashboardBI.kpis.total_collection_verified_awaiting_tally ?? 0) > 0) {
@@ -654,7 +677,7 @@ export const DashboardPage: React.FC = () => {
     my_collection: () => <KpiTile key="my_collection" title="Collected today" icon={IndianRupee} tone="emerald"
                                   value={dayDashboard ? formatCurrency(dayDashboard.collections_today_amount) : '—'}
                                   hint={dayDashboard ? `${dayDashboard.collections_today_count} collection${dayDashboard.collections_today_count === 1 ? '' : 's'}` : undefined} />,
-    my_outlets: () => <KpiTile key="my_outlets" title="Customer Accounts" icon={Building2} tone="slate" value={totalOutletsCount} hint="Outlets assigned to you" />,
+    my_outlets: () => <KpiTile key="my_outlets" title="My outlets" icon={Building2} tone="slate" value={totalOutletsCount} hint="Outlets assigned to you" />,
   };
 
   // ------------------------------------------------------------------ sections
@@ -687,7 +710,7 @@ export const DashboardPage: React.FC = () => {
                       <td className="px-2 py-2 text-right">{formatCurrency(f.actual.sales_achieved)}{f.sales_pct != null ? <span className="ml-1 text-on-surface-variant">({f.sales_pct}%)</span> : null}</td>
                       <td className="px-2 py-2 text-right">{f.target.set ? formatCurrency(f.target.collection_goal) : '—'}</td>
                       <td className="px-2 py-2 text-right">{formatCurrency(f.actual.collection_achieved)}{f.collection_pct != null ? <span className="ml-1 text-on-surface-variant">({f.collection_pct}%)</span> : null}</td>
-                      <td className="px-2 py-2 text-right">{!f.target.set ? 'no target' : f.outlet_planning.complete ? <span className="text-emerald-700">fully planned</span> : formatCurrency(f.outlet_planning.still_to_plan_sales)}</td>
+                      <td className="px-2 py-2 text-right">{!f.target.set ? 'no target' : f.outlet_planning.over_planned ? <span className="font-semibold text-rose-700" title={f.flags?.map((x) => x.message).join(' ')}>over-planned - fix outlets</span> : f.outlet_planning.complete ? <span className="text-emerald-700">fully planned</span> : formatCurrency(f.outlet_planning.still_to_plan_sales)}</td>
                     </tr>
                   ))}
                 </tbody>

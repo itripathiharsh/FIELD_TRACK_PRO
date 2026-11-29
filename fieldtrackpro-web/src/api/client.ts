@@ -41,13 +41,6 @@ import {
   CollectionReportRow,
   EmployeeMasterReportRow,
   FOSEmployeeMappingRead,
-  FormRender,
-  FormSection,
-  FormSubmission,
-  FormSubmissionDetail,
-  FormTemplate,
-  FormTemplateSummary,
-  FormQuestion,
   GeoVerificationLog,
   ImportBatchRead,
   ImportPreviewResponse,
@@ -77,8 +70,6 @@ import {
   TallyStatus,
   PlannedVisit,
   Priority,
-  QuestionOption,
-  QuestionType,
   SignatureDownloadResponse,
   TallyIntegrationStatus,
   TallyReconciliation,
@@ -1766,14 +1757,6 @@ export class ApiClient {
     });
   }
 
-  /** Admin: assign/change/clear ("no form required") the form a visit requires. */
-  async setVisitRequiredForm(visitId: string, requiredFormId: string | null): Promise<Visit> {
-    return this.request<Visit>(`/api/v1/visits/${visitId}/required-form`, {
-      method: 'PATCH',
-      body: JSON.stringify({ required_form_id: requiredFormId }),
-    });
-  }
-
   async checkIn(
     visitId: string,
     data: {
@@ -2389,149 +2372,6 @@ export class ApiClient {
     } catch {
       return null;
     }
-  }
-
-  // -- form template builder --------------------------------------------------
-
-  async createFormTemplate(data: { name: string; description?: string | null; category_id?: string | null }): Promise<FormTemplate> {
-    return this.request<FormTemplate>('/api/v1/form-templates', { method: 'POST', body: JSON.stringify(data) });
-  }
-
-  async getFormTemplates(params?: { status?: string; category_id?: string }): Promise<FormTemplateSummary[]> {
-    const query = params
-      ? '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined) as [string, string][]).toString()
-      : '';
-    return this.request<FormTemplateSummary[]>(`/api/v1/form-templates${query}`);
-  }
-
-  async getFormTemplate(id: string): Promise<FormTemplate> {
-    return this.request<FormTemplate>(`/api/v1/form-templates/${id}`);
-  }
-
-  async updateFormTemplate(id: string, data: { name?: string; description?: string | null; category_id?: string | null }): Promise<FormTemplate> {
-    return this.request<FormTemplate>(`/api/v1/form-templates/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
-  }
-
-  async deleteFormTemplate(id: string): Promise<void> {
-    return this.request<void>(`/api/v1/form-templates/${id}`, { method: 'DELETE' });
-  }
-
-  async publishFormTemplate(id: string): Promise<FormTemplate> {
-    return this.request<FormTemplate>(`/api/v1/form-templates/${id}/publish`, { method: 'POST' });
-  }
-
-  async unpublishFormTemplate(id: string): Promise<FormTemplate> {
-    return this.request<FormTemplate>(`/api/v1/form-templates/${id}/unpublish`, { method: 'POST' });
-  }
-
-  async archiveFormTemplate(id: string): Promise<FormTemplate> {
-    return this.request<FormTemplate>(`/api/v1/form-templates/${id}/archive`, { method: 'POST' });
-  }
-
-  async duplicateFormTemplate(id: string): Promise<FormTemplate> {
-    return this.request<FormTemplate>(`/api/v1/form-templates/${id}/duplicate`, { method: 'POST' });
-  }
-
-  /** Employee-facing: the published structure to render and fill in. */
-  async getFormRender(id: string): Promise<FormRender> {
-    return this.request<FormRender>(`/api/v1/form-templates/${id}/render`);
-  }
-
-  async addFormSection(formId: string, data: { title: string; description?: string | null; display_order?: number }): Promise<FormSection> {
-    return this.request<FormSection>(`/api/v1/form-templates/${formId}/sections`, { method: 'POST', body: JSON.stringify(data) });
-  }
-
-  async updateFormSection(sectionId: string, data: { title?: string; description?: string | null; display_order?: number }): Promise<FormSection> {
-    return this.request<FormSection>(`/api/v1/sections/${sectionId}`, { method: 'PATCH', body: JSON.stringify(data) });
-  }
-
-  async deleteFormSection(sectionId: string): Promise<void> {
-    return this.request<void>(`/api/v1/sections/${sectionId}`, { method: 'DELETE' });
-  }
-
-  async addFormQuestion(
-    formId: string,
-    data: {
-      section_id: string;
-      question_text: string;
-      question_type: QuestionType;
-      required?: boolean;
-      help_text?: string | null;
-      placeholder?: string | null;
-      display_order?: number;
-      validation_config?: Record<string, unknown> | null;
-      options?: { label: string; value: string; display_order?: number }[];
-    },
-  ): Promise<FormQuestion> {
-    return this.request<FormQuestion>(`/api/v1/form-templates/${formId}/questions`, { method: 'POST', body: JSON.stringify(data) });
-  }
-
-  async updateFormQuestion(
-    questionId: string,
-    data: Partial<{
-      section_id: string;
-      question_text: string;
-      question_type: QuestionType;
-      required: boolean;
-      help_text: string | null;
-      placeholder: string | null;
-      display_order: number;
-      validation_config: Record<string, unknown> | null;
-      options: { label: string; value: string; display_order?: number }[];
-    }>,
-  ): Promise<FormQuestion> {
-    return this.request<FormQuestion>(`/api/v1/questions/${questionId}`, { method: 'PATCH', body: JSON.stringify(data) });
-  }
-
-  async deleteFormQuestion(questionId: string): Promise<void> {
-    return this.request<void>(`/api/v1/questions/${questionId}`, { method: 'DELETE' });
-  }
-
-  async duplicateFormQuestion(questionId: string): Promise<FormQuestion> {
-    return this.request<FormQuestion>(`/api/v1/questions/${questionId}/duplicate`, { method: 'POST' });
-  }
-
-  async addQuestionOption(questionId: string, data: { label: string; value?: string; display_order?: number }): Promise<QuestionOption> {
-    return this.request<QuestionOption>(`/api/v1/questions/${questionId}/options`, { method: 'POST', body: JSON.stringify(data) });
-  }
-
-  async updateQuestionOption(optionId: string, data: { label?: string; value?: string; display_order?: number }): Promise<QuestionOption> {
-    return this.request<QuestionOption>(`/api/v1/question-options/${optionId}`, { method: 'PATCH', body: JSON.stringify(data) });
-  }
-
-  async deleteQuestionOption(optionId: string): Promise<void> {
-    return this.request<void>(`/api/v1/question-options/${optionId}`, { method: 'DELETE' });
-  }
-
-  // -- form submissions ---------------------------------------------------
-
-  /** Upserts a draft: same (form, visit, employee) triple always resolves to one submission. */
-  async saveFormSubmission(data: { form_id: string; visit_id: string; answers: { question_id: string; answer_value: string | null }[] }): Promise<FormSubmission> {
-    return this.request<FormSubmission>('/api/v1/form-submissions', { method: 'POST', body: JSON.stringify(data) });
-  }
-
-  async submitFormSubmission(submissionId: string): Promise<FormSubmission> {
-    return this.request<FormSubmission>(`/api/v1/form-submissions/${submissionId}/submit`, { method: 'POST' });
-  }
-
-  async getFormSubmission(submissionId: string): Promise<FormSubmissionDetail> {
-    return this.request<FormSubmissionDetail>(`/api/v1/form-submissions/${submissionId}`);
-  }
-
-  async getFormSubmissions(params?: { form_id?: string; visit_id?: string }): Promise<FormSubmission[]> {
-    const query = params
-      ? '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined) as [string, string][]).toString()
-      : '';
-    return this.request<FormSubmission[]>(`/api/v1/form-submissions${query}`);
-  }
-
-  /**
-   * The PDF endpoint requires the Authorization header, which a plain
-   * `<a href>` cannot send (same reason MediaThumbnail fetches bytes itself -
-   * see FT-015). Returns an object URL the caller must revoke after use.
-   */
-  async getSubmissionPdfObjectUrl(submissionId: string): Promise<string> {
-    return this.requestBlobObjectUrl(`/api/v1/form-submissions/${submissionId}/pdf`);
   }
 
   // -- Excel/MIS import --------------------------------------------------------

@@ -2458,7 +2458,7 @@ export interface PlanFos {
     old_outstanding_collection_achieved: string; unallocated_collection: string };
   sales_pct: number | null; collection_pct: number | null; sales_remaining: string; collection_remaining: string;
   outlet_planning: { planned_sales: string; planned_collection: string; still_to_plan_sales: string;
-    still_to_plan_collection: string; complete: boolean };
+    still_to_plan_collection: string; complete: boolean; over_planned?: boolean };
   outlets_counted: number; shared_outlets_not_counted: number;
 }
 export interface PlanTeam extends PlanLevel {

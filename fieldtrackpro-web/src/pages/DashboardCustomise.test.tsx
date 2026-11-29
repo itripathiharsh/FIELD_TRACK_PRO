@@ -84,6 +84,21 @@ describe('Dashboard - admin, customisable', () => {
     expect(screen.getByTestId('brand-table')).toHaveTextContent('USHA');
   });
 
+  it('system alerts appear once: the Tally card covers the heartbeat alert, other alerts get one System health card', async () => {
+    const alert = (key: string, title: string, severity: string) => ({ id: key, alert_key: key, category: 'x', severity, status: 'OPEN',
+      title, message: '', action: null, details: null, occurrences: 1, first_seen_at: '2026-11-29T00:00:00Z', last_seen_at: '2026-11-29T00:00:00Z' });
+    mockApi(adminRoutes({ '/api/v1/monitoring/alerts': [
+      alert('tally_agent_heartbeat', 'Tally connection lost', 'CRITICAL'),
+      alert('disk_root', 'Server storage is almost full (84% used)', 'WARNING'),
+      alert('stale_visits', '33 visit(s) not checked out after 4 hours', 'WARNING')] }));
+    renderWithProviders(<DashboardPage />);
+    const sys = await screen.findByTestId('attention-system');
+    expect(sys).toHaveTextContent('System health: 2 warnings');
+    expect(sys).toHaveTextContent(/Server storage is almost full.*33 visit\(s\) not checked out/);
+    expect(sys).not.toHaveTextContent('Tally connection lost');
+    await waitFor(() => expect(screen.getByTestId('attention-tally')).toHaveTextContent('Tally connection lost'));
+  });
+
   it('hide, reorder and save: the layout goes to the server; cancel throws changes away; reset restores the default', async () => {
     const spy = mockApi(adminRoutes({
       '/api/v1/dashboard/preferences': (_url: string, init?: RequestInit) => {

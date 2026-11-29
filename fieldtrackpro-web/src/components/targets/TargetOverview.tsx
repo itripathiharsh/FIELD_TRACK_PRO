@@ -104,12 +104,12 @@ export function TargetOverview({ summary, loading, showFosTable }: Props) {
       {summary?.goals && summary.goals.fos_with_goal > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3" data-testid="target-goal-line">
           {[
-            { k: 'Sales goal', goal: summary.goals.sales_goal, ach: summary.goals.sales_achieved, rem: summary.goals.sales_remaining, p: summary.goals.sales_pct },
-            { k: 'Collection goal', goal: summary.goals.collection_goal, ach: summary.goals.collection_achieved, rem: summary.goals.collection_remaining, p: summary.goals.collection_pct },
+            { k: 'Sales target', goal: summary.goals.sales_goal, ach: summary.goals.sales_achieved, rem: summary.goals.sales_remaining, p: summary.goals.sales_pct },
+            { k: 'Collection target', goal: summary.goals.collection_goal, ach: summary.goals.collection_achieved, rem: summary.goals.collection_remaining, p: summary.goals.collection_pct },
           ].map((g) => (
             <div key={g.k} className="rounded-xl bg-surface-container-low p-3 space-y-1.5">
               <div className="flex items-baseline justify-between text-xs">
-                <span className="font-semibold uppercase tracking-wider text-on-surface">{g.k} ({summary.goals!.fos_with_goal} FOS)</span>
+                <span className="font-semibold uppercase tracking-wider text-on-surface">{g.k} · {summary.goals!.fos_with_goal} FOS · all their outlets</span>
                 <span className="font-bold text-primary">{pctLabel(g.p)}</span>
               </div>
               <Progress pct={g.p} />
@@ -117,6 +117,13 @@ export function TargetOverview({ summary, loading, showFosTable }: Props) {
             </div>
           ))}
         </div>
+      )}
+
+      {summary?.goals && summary.goals.fos_with_goal > 0 && t && t.targets > 0 && (
+        <p className="text-[11px] text-on-surface-variant">
+          The first line counts every outlet of the field officers; the cards below count only the outlets they have
+          given a target to - so the two percentages differ until every outlet is planned.
+        </p>
       )}
 
       {loading && !summary ? (
@@ -137,7 +144,7 @@ export function TargetOverview({ summary, loading, showFosTable }: Props) {
             ].map((b) => (
               <div key={b.k} className="rounded-xl border border-outline-variant p-3 space-y-2" data-testid={`target-${b.k.toLowerCase()}`}>
                 <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-on-surface">{b.k}</span>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-on-surface">{b.k} · {t.outlets} outlet{t.outlets === 1 ? '' : 's'} with a target</span>
                   <span className="text-lg font-bold text-primary">{pctLabel(b.pct)}</span>
                 </div>
                 <Progress pct={b.pct} />

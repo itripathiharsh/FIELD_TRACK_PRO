@@ -262,6 +262,8 @@ export const MonthlyTargetsPage: React.FC = () => {
 
       {list && list.viewer !== 'FOS' && (fos || list.viewer !== 'ADMIN') && (
         <GoalsPanel month={month} employeeId={fos} cap={goalsCap}
+                    lockedReason={plan?.viewer === 'TEAM_LEADER' && plan.teams[0] && !plan.teams[0].set
+                      ? 'You can assign targets to your field officers once the admin has given you a team target for this month.' : null}
                     onSaved={() => { void load(); setPlanKey((k) => k + 1); }} />
       )}
       {/* Admin, no officer picked: FOS under a Team Leader are shown (read-only) under that Team Leader above; only

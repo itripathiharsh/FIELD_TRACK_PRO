@@ -39,6 +39,7 @@ function Progress({ label, target, achieved, p }: { label: string; target: numbe
 
 function StillToPlan({ f }: { f: PlanFos }) {
   if (!f.target.set) return <span className="text-on-surface-variant">no target yet</span>;
+  if (f.outlet_planning.over_planned) return <span className="font-semibold text-rose-700">outlets exceed the target</span>;
   if (f.outlet_planning.complete) return <span className="font-semibold text-emerald-700">fully planned</span>;
   return (
     <span className="text-amber-700">

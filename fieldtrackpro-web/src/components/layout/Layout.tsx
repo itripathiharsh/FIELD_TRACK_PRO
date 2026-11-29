@@ -51,7 +51,8 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
               made by an administrator.
             </div>
           )}
-          {isAdmin(user) && pathname !== '/system-health' && <SystemAlertBanner />}
+          {/* The dashboard shows these alerts in its own 'Needs attention' strip (once, with the Tally detail). */}
+          {isAdmin(user) && pathname !== '/system-health' && pathname !== '/' && <SystemAlertBanner />}
           <ErrorBoundary inline>
             {children}
           </ErrorBoundary>

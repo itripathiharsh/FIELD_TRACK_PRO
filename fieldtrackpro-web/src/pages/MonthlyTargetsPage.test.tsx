@@ -295,4 +295,21 @@ describe('MonthlyTargetsPage (3.5)', () => {
     fireEvent.click(within(admin).getByRole('button', { name: /Vikas/ }));
     expect(within(admin).getByTestId('flag-TEAM_TARGET_MISSING')).toBeInTheDocument();
   });
+
+  it('a Team Leader without a team target sees FOS targets read-only, with the reason', async () => {
+    signIn(EMPLOYEE_USER);
+    mockApi({
+      ...baseRoutes(EMPLOYEE_USER),
+      '/api/v1/targets/team': [{ employee_id: FOS, full_name: 'Rahul Sharma', is_team_leader: false, reports_to_employee_id: TL }],
+      '/api/v1/targets/summary': SUMMARY('TEAM'),
+      '/api/v1/targets/goals': { ...GOALS(true), viewer: 'TEAM_LEADER' },
+      '/api/v1/targets/plan': PLAN('TEAM_LEADER', { teams: [{ ...TEAM, set: false, ...AMT('0', '0', '0') }] }),
+      '/api/v1/targets': { period: '2026-11', locked: false, can_edit: false, viewer: 'TEAM_LEADER', rows: [], totals: TOTALS },
+    });
+    renderWithProviders(<MonthlyTargetsPage />, { route: '/targets?month=2026-11' });
+    const panel = await screen.findByTestId('goals-panel');
+    await waitFor(() => expect(panel).toHaveTextContent(/once the admin has given you a team target/));
+    expect(within(panel).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: /save targets/i })).not.toBeInTheDocument();
+  });
 });
