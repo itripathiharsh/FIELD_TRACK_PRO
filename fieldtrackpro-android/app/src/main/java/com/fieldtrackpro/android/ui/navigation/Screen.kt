@@ -61,5 +61,9 @@ sealed class Screen(val route: String) {
     }
     object AddCustomer : Screen("add_customer")
     object MonthlyPlanning : Screen("monthly_planning")
+    /** Release 3.5: the FOS splits his own target across his outlets. */
+    object OutletPlan : Screen("outlet_plan/{year}/{month}") {
+        fun createRoute(year: Int, month: Int) = "outlet_plan/$year/$month"
+    }
     object EmployeeDashboard : Screen("employee_dashboard")
 }

@@ -116,7 +116,7 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 
-private val MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+internal val MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
 internal fun formatDateStr(y: Int, m: Int, d: Int) = String.format(Locale.US, "%04d-%02d-%02d", y, m, d)
 
@@ -138,13 +138,16 @@ internal fun isPlannableDate(iso: String, today: String = todayIso()): Boolean =
 @Composable
 fun MonthlyPlanningScreen(
     viewModel: MonthlyPlanningViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    /** Release 3.5: open "Split my target" for the shown month. */
+    onOpenOutletPlan: (year: Int, month: Int) -> Unit = { _, _ -> }
 ) {
     val ui by viewModel.uiState.collectAsState()
     val search by viewModel.customerSearch.state.collectAsState()
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var addDate by rememberSaveable { mutableStateOf<String?>(null) }
     var actionVisit by remember { mutableStateOf<PlannedVisitDto?>(null) }
+    var preselected by remember { mutableStateOf<CustomerDto?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) { viewModel.onScreenOpened() }
@@ -174,9 +177,16 @@ fun MonthlyPlanningScreen(
         onSignInAgain = { SessionManager.notifySessionExpired() },
         onAdd = { date ->
             addDate = date
+            preselected = null
             showAdd = true
         },
-        onVisitClick = { actionVisit = it }
+        onVisitClick = { actionVisit = it },
+        onOpenOutletPlan = { onOpenOutletPlan(ui.year, ui.month) },
+        onPlanOutlet = { t ->
+            addDate = null
+            preselected = CustomerDto(id = t.customerId, name = t.outletName ?: "Outlet", outletCode = t.outletCode)
+            showAdd = true
+        }
     )
 
     if (showAdd) {
@@ -188,6 +198,8 @@ fun MonthlyPlanningScreen(
             isSaving = ui.isSaving,
             serverError = ui.errorMessage,
             onQueryChange = viewModel.customerSearch::onQueryChange,
+            preselected = preselected,
+            targetHint = { id -> ui.outletTargets[id]?.let { outletTargetLine(it) } },
             onDismiss = {
                 showAdd = false
                 viewModel.clearMessages()
@@ -232,7 +244,9 @@ fun MonthlyPlanContent(
     onRetry: () -> Unit = {},
     onSignInAgain: () -> Unit = {},
     onAdd: (String?) -> Unit = {},
-    onVisitClick: (PlannedVisitDto) -> Unit = {}
+    onVisitClick: (PlannedVisitDto) -> Unit = {},
+    onOpenOutletPlan: () -> Unit = {},
+    onPlanOutlet: (com.fieldtrackpro.android.data.model.OutletTargetDto) -> Unit = {}
 ) {
     SystemBarIcons(darkIcons = true)
     Scaffold(
@@ -273,7 +287,9 @@ fun MonthlyPlanContent(
                 }
                 else -> {
                     SummaryCard(ui)
-                    ui.targets?.takeIf { it.totals.targets > 0 || (it.goals?.fosWithGoal ?: 0) > 0 }?.let { TargetsCard(it) }
+                    ui.targets?.takeIf { it.totals.targets > 0 || (it.goals?.fosWithGoal ?: 0) > 0 || ui.myTargetPlan?.me?.target?.set == true }
+                        ?.let { TargetsCard(it, ui.myTargetPlan, onOpenOutletPlan) }
+                    if (ui.outletsToVisit.isNotEmpty()) OutletsToVisitCard(ui.outletsToVisit, onPlanOutlet)
                     FilterRow(ui.selectedFilter, ui.calendarView, onFilter, onToggleCalendar)
                     if (ui.calendarView) {
                         CalendarGrid(ui, onSelectDate)
@@ -286,7 +302,7 @@ fun MonthlyPlanContent(
                                 onAction = { onAdd(day) }
                             )
                             if (dayVisits.isEmpty()) Text("No visits on this day.", fontSize = 14.sp, color = TextSecondary)
-                            else VisitGroup(dayVisits, onVisitClick)
+                            else VisitGroup(dayVisits, onVisitClick, ui.outletTargets)
                         }
                     } else {
                         val visits = ui.filteredVisits.sortedWith(compareBy({ it.plannedDate }, { it.customerName ?: "" }))
@@ -295,7 +311,7 @@ fun MonthlyPlanContent(
                         } else {
                             visits.groupBy { it.plannedDate }.forEach { (date, list) ->
                                 SectionHeader(title = "${formatDisplayDate(date)} · ${list.size}")
-                                VisitGroup(list, onVisitClick)
+                                VisitGroup(list, onVisitClick, ui.outletTargets)
                             }
                         }
                     }
@@ -392,7 +408,11 @@ private fun FilterRow(selected: String, calendar: Boolean, onFilter: (String) ->
 }
 
 @Composable
-private fun VisitGroup(visits: List<PlannedVisitDto>, onClick: (PlannedVisitDto) -> Unit) {
+private fun VisitGroup(
+    visits: List<PlannedVisitDto>,
+    onClick: (PlannedVisitDto) -> Unit,
+    outletTargets: Map<String, com.fieldtrackpro.android.data.model.OutletTargetDto> = emptyMap()
+) {
     Surface(shape = RoundedCornerShape(16.dp), color = BrandWhite, modifier = Modifier.fillMaxWidth().border(1.dp, BrandLightGray, RoundedCornerShape(16.dp))) {
         Column {
             visits.forEachIndexed { i, v ->
@@ -409,6 +429,10 @@ private fun VisitGroup(visits: List<PlannedVisitDto>, onClick: (PlannedVisitDto)
                         val sub = listOfNotNull(v.customerOutletCode, v.areaName ?: v.territoryName).joinToString(" · ")
                         if (sub.isNotBlank()) Text(sub, fontSize = 13.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         v.notes?.takeIf { it.isNotBlank() }?.let { Text(it, fontSize = 13.sp, color = TextSubtle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        outletTargets[v.customerId]?.let { t ->
+                            Text(outletTargetLine(t), fontSize = 12.sp, color = BrandGoldDark, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     Spacer(Modifier.width(8.dp))
                     VisitStatusChip(v.status)
@@ -530,7 +554,9 @@ fun AddVisitSheet(
     serverError: String?,
     onQueryChange: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSubmit: (CustomerDto, String, String, String?) -> Unit
+    onSubmit: (CustomerDto, String, String, String?) -> Unit,
+    preselected: CustomerDto? = null,
+    targetHint: (String) -> String? = { null }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -539,7 +565,7 @@ fun AddVisitSheet(
         containerColor = BrandWhite,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        AddVisitForm(year, month, initialDate, search, isSaving, serverError, onQueryChange, onDismiss, onSubmit)
+        AddVisitForm(year, month, initialDate, search, isSaving, serverError, onQueryChange, onDismiss, onSubmit, preselected, targetHint)
     }
 }
 
@@ -556,7 +582,8 @@ fun AddVisitForm(
     onQueryChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (CustomerDto, String, String, String?) -> Unit,
-    preselected: CustomerDto? = null
+    preselected: CustomerDto? = null,
+    targetHint: (String) -> String? = { null }
 ) {
     val today = todayIso()
     val defaultDate = initialDate?.takeIf { isPlannableDate(it, today) }
@@ -589,6 +616,7 @@ fun AddVisitForm(
             onClearSelection = { selected = null }
         )
         if (triedSubmit && selected == null) Text("Choose an outlet to continue.", fontSize = 13.sp, color = ErrorRed)
+        selected?.let { c -> targetHint(c.id)?.let { Text("This outlet: $it", fontSize = 13.sp, color = BrandGoldDark, fontWeight = FontWeight.SemiBold) } }
 
         FieldBlock("Planned date") {
             Row(
@@ -780,7 +808,11 @@ private fun VisitActionsSheet(
 
 /** Release 3.5: the FOS's own Target vs Achievement for the month (read-only; set by the Team Leader / admin). */
 @Composable
-internal fun TargetsCard(summary: com.fieldtrackpro.android.data.model.TargetSummaryDto) {
+internal fun TargetsCard(
+    summary: com.fieldtrackpro.android.data.model.TargetSummaryDto,
+    myPlan: com.fieldtrackpro.android.data.model.MyTargetPlanDto? = null,
+    onOpenOutletPlan: () -> Unit = {}
+) {
     val t = summary.totals
     fun rupees(v: String): String = try {
         val n = java.math.BigDecimal(v).setScale(0, java.math.RoundingMode.HALF_UP)
@@ -817,6 +849,52 @@ internal fun TargetsCard(summary: com.fieldtrackpro.android.data.model.TargetSum
                 }
             }
             Text("Collection target = current ${rupees(t.currentCollectionTarget)} + old outstanding ${rupees(t.oldOutstandingCollectionTarget)}", fontSize = 12.sp, color = TextSubtle)
+            myPlan?.me?.takeIf { it.target.set }?.let { me ->
+                val op = me.outletPlanning
+                Text(
+                    when {
+                        op.overPlanned -> "Your outlet targets add up to more than your target - fix them."
+                        op.complete -> "Your whole target is split across outlets."
+                        else -> "Still to split across outlets: sales ${rupees(op.stillToPlanSales)} · collection ${rupees(op.stillToPlanCollection)}"
+                    },
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (op.overPlanned) ErrorRed else if (op.complete) SuccessGreen else BrandGoldDark
+                )
+                OutlineButton(
+                    text = if (myPlan.canPlanOutlets) "Split my target across outlets" else "See my outlet targets",
+                    onClick = onOpenOutletPlan, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+/** "Target ₹50,000 · left ₹32,000" for a planned visit or the add-visit form. */
+internal fun outletTargetLine(t: com.fieldtrackpro.android.data.model.OutletTargetDto): String {
+    fun inr(v: String) = com.fieldtrackpro.android.utils.MoneyFormat.inr(v.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO)
+    val left = t.salesRemaining.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
+    return "Target ${inr(t.salesTarget)} · " + if (left.signum() > 0) "left ${inr(t.salesRemaining)}" else "target reached"
+}
+
+/** Outlets with a target and the most left to sell, not yet in this month's upcoming visits. */
+@Composable
+internal fun OutletsToVisitCard(
+    outlets: List<com.fieldtrackpro.android.data.model.OutletTargetDto>,
+    onPlan: (com.fieldtrackpro.android.data.model.OutletTargetDto) -> Unit
+) {
+    Surface(shape = RoundedCornerShape(16.dp), color = BrandWhite, modifier = Modifier.fillMaxWidth().border(1.dp, BrandLightGray, RoundedCornerShape(16.dp))) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Outlets to visit for your target", fontFamily = LeagueSpartanFamily, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = BrandNavy)
+            Text("Most left to sell, and no visit planned yet this month.", fontSize = 12.sp, color = TextSubtle)
+            outlets.forEach { t ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.outletName ?: "Outlet", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(outletTargetLine(t), fontSize = 12.sp, color = TextSecondary)
+                    }
+                    TextButton(onClick = { onPlan(t) }) { Text("Plan visit", color = BrandGoldDark, fontWeight = FontWeight.Bold) }
+                }
+            }
         }
     }
 }

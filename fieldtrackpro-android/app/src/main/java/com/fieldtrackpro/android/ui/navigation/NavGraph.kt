@@ -192,6 +192,29 @@ fun NavGraph(
             }
             MonthlyPlanningScreen(
                 viewModel = planningVm,
+                onNavigateBack = { navController.popBackStackSafely() },
+                onOpenOutletPlan = { y, m -> navController.navigate(Screen.OutletPlan.createRoute(y, m)) }
+            )
+        }
+
+        composable(
+            route = Screen.OutletPlan.route,
+            arguments = listOf(
+                navArgument("year") { type = NavType.IntType },
+                navArgument("month") { type = NavType.IntType }
+            )
+        ) { backStackEntry ->
+            val y = backStackEntry.arguments?.getInt("year") ?: 0
+            val m = backStackEntry.arguments?.getInt("month") ?: 0
+            if (y == 0 || m !in 1..12) {
+                LaunchedEffect(Unit) { navController.popBackStack() }
+                return@composable
+            }
+            val outletPlanVm = androidx.lifecycle.viewmodel.compose.viewModel {
+                com.fieldtrackpro.android.ui.viewmodel.OutletPlanViewModel(tokenManager)
+            }
+            com.fieldtrackpro.android.ui.screens.planning.OutletPlanScreen(
+                year = y, month = m, viewModel = outletPlanVm,
                 onNavigateBack = { navController.popBackStackSafely() }
             )
         }

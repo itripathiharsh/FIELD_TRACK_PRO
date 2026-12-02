@@ -37,6 +37,10 @@ data class MonthlyPlanUiState(
     val analytics: EmployeeMonthlyAnalyticsDto? = null,
     /** Release 3.5: own Target vs Achievement for [year]/[month] (null = none set / not loaded). */
     val targets: com.fieldtrackpro.android.data.model.TargetSummaryDto? = null,
+    /** Release 3.5: own outlet targets of the month, by outlet id (hints while planning visits). */
+    val outletTargets: Map<String, com.fieldtrackpro.android.data.model.OutletTargetDto> = emptyMap(),
+    /** Release 3.5: own target and what is still to split across outlets. */
+    val myTargetPlan: com.fieldtrackpro.android.data.model.MyTargetPlanDto? = null,
     val selectedFilter: String = "ALL", // ALL, PLANNED, COMPLETED
     val calendarView: Boolean = false,
     val selectedDate: String? = null,
@@ -59,6 +63,16 @@ data class MonthlyPlanUiState(
                 "COMPLETED" -> visit.status == "COMPLETED"
                 else -> true
             }
+        }
+
+    /** Outlets with a target and something left to sell, without an upcoming planned visit this month (most left first). */
+    val outletsToVisit: List<com.fieldtrackpro.android.data.model.OutletTargetDto>
+        get() {
+            val planned = visibleVisits.filter { it.status == "PLANNED" }.map { it.customerId }.toSet()
+            return outletTargets.values
+                .filter { it.customerId !in planned && (it.salesRemaining.toBigDecimalOrNull()?.signum() ?: 0) > 0 }
+                .sortedByDescending { it.salesRemaining.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO }
+                .take(5)
         }
 
     /** Metrics are only meaningful when the plan for this month actually loaded. */
@@ -127,6 +141,7 @@ class MonthlyPlanningViewModel(
         if (s.loadedForUserId != null && s.loadedForUserId != currentUserId()) resetState()
         val now = _uiState.value
         if (now.loadedForUserId != currentUserId() || !now.hasLoadedPlan) loadMonthlyPlan()
+        else refreshTargets()          // e.g. back from "Split my target": show the new outlet plan
         customerSearch.start()
     }
 
@@ -150,16 +165,22 @@ class MonthlyPlanningViewModel(
                 // Never show another month's plan (or its numbers) while this one loads or after it fails.
                 plan = if (sameMonth) it.plan else null,
                 analytics = if (sameMonth) it.analytics else null,
-                targets = if (sameMonth) it.targets else null
+                targets = if (sameMonth) it.targets else null,
+                outletTargets = if (sameMonth) it.outletTargets else emptyMap(),
+                myTargetPlan = if (sameMonth) it.myTargetPlan else null
             )
         }
         loadJob = viewModelScope.launch {
             val planDeferred = async { planningRepository.getMyPlan(year = year, month = month) }
             val analyticsDeferred = async { planningRepository.getMyMonthAnalytics(year = year, month = month) }
             val targetsDeferred = async { planningRepository.getMyTargetSummary(year = year, month = month) }
+            val outletDeferred = async { planningRepository.getMyOutletTargets(year, month) }
+            val myPlanDeferred = async { planningRepository.getMyTargetPlan(year, month) }
             val planRes = planDeferred.await()
             val analyticsRes = analyticsDeferred.await()
             val targetsRes = targetsDeferred.await()
+            val outletRes = outletDeferred.await()
+            val myPlanRes = myPlanDeferred.await()
 
             when (planRes) {
                 is Resource.Success -> _uiState.update {
@@ -168,6 +189,8 @@ class MonthlyPlanningViewModel(
                         plan = planRes.data,
                         analytics = (analyticsRes as? Resource.Success)?.data,
                         targets = (targetsRes as? Resource.Success)?.data,
+                        outletTargets = (outletRes as? Resource.Success)?.data?.rows?.associateBy { r -> r.customerId } ?: emptyMap(),
+                        myTargetPlan = (myPlanRes as? Resource.Success)?.data,
                         loadError = null,
                         loadErrorMessage = null,
                         loadedForUserId = currentUserId()
@@ -197,6 +220,23 @@ class MonthlyPlanningViewModel(
         PlanLoadError.FORBIDDEN -> "Your account is not allowed to view a monthly plan. Ask your administrator."
         PlanLoadError.NETWORK -> "Can't reach the server. Check your internet connection and try again."
         PlanLoadError.SERVER -> "The plan could not be loaded ($raw). Try again."
+    }
+
+    /** Release 3.5: reload only the target parts (cheap; never hides the plan). */
+    fun refreshTargets() {
+        val s = _uiState.value
+        viewModelScope.launch {
+            val summary = planningRepository.getMyTargetSummary(year = s.year, month = s.month)
+            val outlets = planningRepository.getMyOutletTargets(s.year, s.month)
+            val mine = planningRepository.getMyTargetPlan(s.year, s.month)
+            _uiState.update { st ->
+                if (st.year != s.year || st.month != s.month) st else st.copy(
+                    targets = (summary as? Resource.Success)?.data ?: st.targets,
+                    outletTargets = (outlets as? Resource.Success)?.data?.rows?.associateBy { r -> r.customerId } ?: st.outletTargets,
+                    myTargetPlan = (mine as? Resource.Success)?.data ?: st.myTargetPlan
+                )
+            }
+        }
     }
 
     fun refresh() {

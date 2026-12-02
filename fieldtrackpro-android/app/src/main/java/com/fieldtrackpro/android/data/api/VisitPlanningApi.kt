@@ -7,6 +7,11 @@ import com.fieldtrackpro.android.data.model.PlannedVisitDto
 import com.fieldtrackpro.android.data.model.PlannedVisitRescheduleRequest
 import com.fieldtrackpro.android.data.model.PlannedVisitUpdateRequest
 import com.fieldtrackpro.android.data.model.TargetSummaryDto
+import com.fieldtrackpro.android.data.model.MyTargetPlanDto
+import com.fieldtrackpro.android.data.model.OutletTargetBulkRequest
+import com.fieldtrackpro.android.data.model.OutletTargetBulkResponse
+import com.fieldtrackpro.android.data.model.OutletTargetListDto
+import com.fieldtrackpro.android.data.model.SuggestedOutletDto
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -21,6 +26,25 @@ interface VisitPlanningApi {
     /** Release 3.5: the signed-in FOS's own Target vs Achievement for a month (YYYY-MM). */
     @GET("api/v1/targets/summary")
     suspend fun getMyTargetSummary(@Query("month") month: String): Response<TargetSummaryDto>
+
+    /** Release 3.5: own target, achievement and "still to plan" (the FOS's view of the planning hierarchy). */
+    @GET("api/v1/targets/plan")
+    suspend fun getMyTargetPlan(@Query("month") month: String): Response<MyTargetPlanDto>
+
+    /** Release 3.5: own outlet targets for the month with achievement from Tally. */
+    @GET("api/v1/targets")
+    suspend fun getMyOutletTargets(@Query("month") month: String): Response<OutletTargetListDto>
+
+    /** Release 3.5: own assigned outlets with last month's sales (planning hints). */
+    @GET("api/v1/targets/suggest-outlets")
+    suspend fun suggestOutlets(@Query("employee_id") employeeId: String, @Query("month") month: String): Response<List<SuggestedOutletDto>>
+
+    /** Release 3.5: save the outlet plan in one request (all rows or none; the server checks the total). */
+    @POST("api/v1/targets/bulk")
+    suspend fun saveOutletTargets(@Body request: OutletTargetBulkRequest): Response<OutletTargetBulkResponse>
+
+    @DELETE("api/v1/targets/{id}")
+    suspend fun deleteOutletTarget(@Path("id") id: String): Response<Unit>
 
     @GET("api/v1/visit-planning/my-plan")
     suspend fun getMyPlan(
