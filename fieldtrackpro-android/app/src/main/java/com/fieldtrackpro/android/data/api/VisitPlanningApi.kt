@@ -40,6 +40,10 @@ interface VisitPlanningApi {
     suspend fun suggestOutlets(@Query("employee_id") employeeId: String, @Query("month") month: String): Response<List<SuggestedOutletDto>>
 
     /** Release 3.5: save the outlet plan in one request (all rows or none; the server checks the total). */
+    /** Creates or updates ONE outlet's target for the month; the server checks the FOS's total against his target. */
+    @POST("api/v1/targets")
+    suspend fun saveOutletTarget(@Body request: com.fieldtrackpro.android.data.model.OutletTargetInputDto): Response<com.fieldtrackpro.android.data.model.OutletTargetSavedDto>
+
     @POST("api/v1/targets/bulk")
     suspend fun saveOutletTargets(@Body request: OutletTargetBulkRequest): Response<OutletTargetBulkResponse>
 

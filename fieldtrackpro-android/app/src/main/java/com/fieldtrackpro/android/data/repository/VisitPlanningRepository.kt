@@ -151,6 +151,14 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
         Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
     }
 
+    /** One outlet's target (create or update). The server's refusal message is returned as-is. */
+    suspend fun saveOutletTarget(row: com.fieldtrackpro.android.data.model.OutletTargetInputDto): Resource<String?> = try {
+        val r = visitPlanningApi.saveOutletTarget(row)
+        if (r.isSuccessful) Resource.Success(r.body()?.id) else errorOf(r, "save the outlet target")
+    } catch (e: Exception) {
+        Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+    }
+
     suspend fun deleteOutletTarget(id: String): Resource<Unit> = try {
         val r = visitPlanningApi.deleteOutletTarget(id)
         if (r.isSuccessful) Resource.Success(Unit) else errorOf(r, "remove the outlet target")

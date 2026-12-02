@@ -112,11 +112,51 @@ abstract class Phase3ScreenshotBase(private val sizeLabel: String) {
             loadErrorMessage = "Can't reach the server. Check your internet connection and try again."))
     }
     @Test fun addVisitSearching() = shoot("16_add_visit_search") {
-        sheetFrame { AddVisitForm(year, month, null, results, false, null, {}, {}, { _, _, _, _ -> }) }
+        sheetFrame { AddVisitForm(year, month, null, results, false, null, {}, {}, { _, _, _, _, _ -> }) }
     }
     @Test fun addVisitSelected() = shoot("17_add_visit_selected") {
-        sheetFrame { AddVisitForm(year, month, null, CustomerSearchState(), false, null, {}, {}, { _, _, _, _ -> }, preselected = c("1", "Sharma Traders", "OUT-201", "Civil Lines")) }
+        sheetFrame { AddVisitForm(year, month, null, CustomerSearchState(), false, null, {}, {}, { _, _, _, _, _ -> }, preselected = c("1", "Sharma Traders", "OUT-201", "Civil Lines")) }
     }
+    // ---- Release 3.5: targets inside the monthly plan ----------------------------------------------------------
+    private val goal = com.fieldtrackpro.android.data.model.PlanTargetDto(set = true, salesGoal = "1500000", currentCollectionGoal = "600000",
+        oldOutstandingCollectionGoal = "300000", collectionGoal = "900000")
+    private fun ot(id: String, name: String, code: String, s: String, cur: String, old: String, ach: String, pct: Double, coll: String) =
+        com.fieldtrackpro.android.data.model.OutletTargetDto(id = "t$id", employeeId = "e", customerId = "c$id", outletName = name, outletCode = code,
+            salesTarget = s, currentCollectionTarget = cur, oldOutstandingCollectionTarget = old, totalCollectionTarget = (cur.toBigDecimal() + old.toBigDecimal()).toPlainString(),
+            salesAchieved = ach, salesPct = pct, salesRemaining = (s.toBigDecimal() - ach.toBigDecimal()).max(BigDecimal.ZERO).toPlainString(), collectionAchieved = coll)
+    private val fosTargets = loaded.copy(
+        tab = com.fieldtrackpro.android.ui.viewmodel.TAB_TARGETS,
+        myTargetPlan = com.fieldtrackpro.android.data.model.MyTargetPlanDto(period = "%04d-%02d".format(year, month), canPlanOutlets = true,
+            me = com.fieldtrackpro.android.data.model.PlanFosDto(employeeId = "e", employeeName = "Demo", target = goal,
+                actual = com.fieldtrackpro.android.data.model.PlanActualDto(salesAchieved = "620000", collectionAchieved = "310000",
+                    currentCollectionAchieved = "210000", oldOutstandingCollectionAchieved = "100000"),
+                salesPct = 41.3, collectionPct = 34.4, salesRemaining = "880000")),
+        outletTargets = listOf(
+            ot("1", "Demo Kirana Store", "OUT-101", "500000", "200000", "100000", "320000", 64.0, "150000"),
+            ot("2", "Sample Traders", "OUT-102", "400000", "150000", "50000", "120000", 30.0, "60000"),
+            ot("3", "Example Agencies", "OUT-103", "200000", "50000", "50000", "210000", 105.0, "90000")
+        ).associateBy { it.customerId },
+        myOutlets = listOf(
+            com.fieldtrackpro.android.data.model.SuggestedOutletDto("c4", "Test Mart", "OUT-104", "180000"),
+            com.fieldtrackpro.android.data.model.SuggestedOutletDto("c5", "Demo Electricals", "OUT-105", "95000")),
+        history = listOf(
+            com.fieldtrackpro.android.ui.viewmodel.TargetMonthPoint(year, (month + 8) % 12 + 1, true, BigDecimal(1200000), BigDecimal(1300000), BigDecimal(800000), BigDecimal(700000)),
+            com.fieldtrackpro.android.ui.viewmodel.TargetMonthPoint(year, (month + 9) % 12 + 1, true, BigDecimal(1400000), BigDecimal(1100000), BigDecimal(800000), BigDecimal(820000)),
+            com.fieldtrackpro.android.ui.viewmodel.TargetMonthPoint(year, (month + 10) % 12 + 1, true, BigDecimal(1500000), BigDecimal(1450000), BigDecimal(900000), BigDecimal(600000)),
+            com.fieldtrackpro.android.ui.viewmodel.TargetMonthPoint(year, month, true, BigDecimal(1500000), BigDecimal(620000), BigDecimal(900000), BigDecimal(310000)))
+    )
+    @Test fun planTargetsTab() = shoot("20_monthly_plan_targets") { MonthlyPlanContent(ui = fosTargets) }
+    @Test fun planVisitsWithTargetStrip() = shoot("21_monthly_plan_target_strip") {
+        MonthlyPlanContent(ui = fosTargets.copy(tab = com.fieldtrackpro.android.ui.viewmodel.TAB_VISITS))
+    }
+    @Test fun addVisitWithTarget() = shoot("22_add_visit_target") {
+        sheetFrame {
+            AddVisitForm(year, month, d(28), CustomerSearchState(), false, null, {}, {}, { _, _, _, _, _ -> },
+                preselected = c("c4", "Test Mart", "OUT-104", "Kidwai Nagar"),
+                targets = com.fieldtrackpro.android.ui.screens.planning.addVisitTargetsOf(fosTargets))
+        }
+    }
+
     @Test fun offBeatSearching() = shoot("18_offbeat_search") {
         sheetFrame { AdHocVisitForm(results, GpsReadiness.READY, false, {}, {}, { _, _, _ -> }) }
     }

@@ -106,7 +106,11 @@ import com.fieldtrackpro.android.ui.theme.TextSecondary
 import com.fieldtrackpro.android.ui.theme.TextSubtle
 import com.fieldtrackpro.android.ui.theme.WarningGold
 import com.fieldtrackpro.android.ui.theme.WarningGoldBg
+import androidx.compose.ui.platform.testTag
 import com.fieldtrackpro.android.ui.viewmodel.MonthlyPlanUiState
+import com.fieldtrackpro.android.ui.viewmodel.TAB_TARGETS
+import com.fieldtrackpro.android.ui.viewmodel.TargetEntry
+import com.fieldtrackpro.android.ui.viewmodel.TargetMath
 import com.fieldtrackpro.android.ui.viewmodel.MonthlyPlanningViewModel
 import com.fieldtrackpro.android.ui.viewmodel.PlanLoadError
 import com.fieldtrackpro.android.ui.viewmodel.summarize
@@ -138,9 +142,7 @@ internal fun isPlannableDate(iso: String, today: String = todayIso()): Boolean =
 @Composable
 fun MonthlyPlanningScreen(
     viewModel: MonthlyPlanningViewModel,
-    onNavigateBack: () -> Unit,
-    /** Release 3.5: open "Split my target" for the shown month. */
-    onOpenOutletPlan: (year: Int, month: Int) -> Unit = { _, _ -> }
+    onNavigateBack: () -> Unit
 ) {
     val ui by viewModel.uiState.collectAsState()
     val search by viewModel.customerSearch.state.collectAsState()
@@ -148,12 +150,14 @@ fun MonthlyPlanningScreen(
     var addDate by rememberSaveable { mutableStateOf<String?>(null) }
     var actionVisit by remember { mutableStateOf<PlannedVisitDto?>(null) }
     var preselected by remember { mutableStateOf<CustomerDto?>(null) }
+    /** Release 3.5: the outlet whose target is open in the Targets tab (id, name, code). */
+    var targetOutlet by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) { viewModel.onScreenOpened() }
     LaunchedEffect(ui.successMessage, ui.errorMessage) {
         val msg = ui.successMessage ?: ui.errorMessage
-        if (msg != null && !showAdd) {
+        if (msg != null && !showAdd && (targetOutlet == null || ui.successMessage != null)) {
             snackbar.showSnackbar(msg)
             viewModel.clearMessages()
         }
@@ -179,15 +183,34 @@ fun MonthlyPlanningScreen(
             addDate = date
             preselected = null
             showAdd = true
+            viewModel.loadTargetExtras()
         },
         onVisitClick = { actionVisit = it },
-        onOpenOutletPlan = { onOpenOutletPlan(ui.year, ui.month) },
+        onTab = viewModel::setTab,
+        onOpenOutlet = { id, name, code -> viewModel.clearMessages(); targetOutlet = Triple(id, name, code) },
         onPlanOutlet = { t ->
             addDate = null
             preselected = CustomerDto(id = t.customerId, name = t.outletName ?: "Outlet", outletCode = t.outletCode)
             showAdd = true
+            viewModel.loadTargetExtras()
         }
     )
+
+    targetOutlet?.let { (id, name, code) ->
+        OutletTargetSheet(
+            ui = ui, customerId = id, name = name, code = code,
+            onDismiss = { targetOutlet = null; viewModel.clearMessages() },
+            onSave = { entry -> viewModel.saveOutletTarget(id, name, entry) { ok -> if (ok) targetOutlet = null } },
+            onRemove = { t -> viewModel.removeOutletTarget(t) { ok -> if (ok) targetOutlet = null } },
+            onPlanVisit = {
+                targetOutlet = null
+                viewModel.clearMessages()
+                addDate = null
+                preselected = CustomerDto(id = id, name = name, outletCode = code)
+                showAdd = true
+            }
+        )
+    }
 
     if (showAdd) {
         AddVisitSheet(
@@ -200,13 +223,14 @@ fun MonthlyPlanningScreen(
             onQueryChange = viewModel.customerSearch::onQueryChange,
             preselected = preselected,
             targetHint = { id -> ui.outletTargets[id]?.let { outletTargetLine(it) } },
+            targets = addVisitTargetsOf(ui),
             onDismiss = {
                 showAdd = false
                 viewModel.clearMessages()
                 viewModel.customerSearch.clear()
             },
-            onSubmit = { customer, date, priority, notes ->
-                viewModel.createPlannedVisit(customer.id, date, priority, "PLANNED", notes) { ok, _ ->
+            onSubmit = { customer, date, priority, notes, target ->
+                viewModel.createPlannedVisit(customer.id, date, priority, "PLANNED", notes, target) { ok, _ ->
                     if (ok) {
                         showAdd = false
                         viewModel.customerSearch.clear()
@@ -245,7 +269,8 @@ fun MonthlyPlanContent(
     onSignInAgain: () -> Unit = {},
     onAdd: (String?) -> Unit = {},
     onVisitClick: (PlannedVisitDto) -> Unit = {},
-    onOpenOutletPlan: () -> Unit = {},
+    onTab: (String) -> Unit = {},
+    onOpenOutlet: (customerId: String, name: String, code: String?) -> Unit = { _, _, _ -> },
     onPlanOutlet: (com.fieldtrackpro.android.data.model.OutletTargetDto) -> Unit = {}
 ) {
     SystemBarIcons(darkIcons = true)
@@ -285,10 +310,14 @@ fun MonthlyPlanContent(
                     SkeletonBlock(height = 44.dp)
                     repeat(3) { SkeletonBlock(height = 72.dp) }
                 }
+                ui.tab == TAB_TARGETS -> {
+                    PlanTabs(ui.tab, onTab)
+                    TargetsDashboard(ui, onOpenOutlet)
+                }
                 else -> {
+                    PlanTabs(ui.tab, onTab)
                     SummaryCard(ui)
-                    ui.targets?.takeIf { it.totals.targets > 0 || (it.goals?.fosWithGoal ?: 0) > 0 || ui.myTargetPlan?.me?.target?.set == true }
-                        ?.let { TargetsCard(it, ui.myTargetPlan, onOpenOutletPlan) }
+                    TargetStrip(ui) { onTab(TAB_TARGETS) }
                     if (ui.outletsToVisit.isNotEmpty()) OutletsToVisitCard(ui.outletsToVisit, onPlanOutlet)
                     FilterRow(ui.selectedFilter, ui.calendarView, onFilter, onToggleCalendar)
                     if (ui.calendarView) {
@@ -554,9 +583,10 @@ fun AddVisitSheet(
     serverError: String?,
     onQueryChange: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSubmit: (CustomerDto, String, String, String?) -> Unit,
+    onSubmit: (CustomerDto, String, String, String?, TargetEntry?) -> Unit,
     preselected: CustomerDto? = null,
-    targetHint: (String) -> String? = { null }
+    targetHint: (String) -> String? = { null },
+    targets: AddVisitTargets? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -565,7 +595,7 @@ fun AddVisitSheet(
         containerColor = BrandWhite,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        AddVisitForm(year, month, initialDate, search, isSaving, serverError, onQueryChange, onDismiss, onSubmit, preselected, targetHint)
+        AddVisitForm(year, month, initialDate, search, isSaving, serverError, onQueryChange, onDismiss, onSubmit, preselected, targetHint, targets)
     }
 }
 
@@ -581,9 +611,10 @@ fun AddVisitForm(
     serverError: String?,
     onQueryChange: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSubmit: (CustomerDto, String, String, String?) -> Unit,
+    onSubmit: (CustomerDto, String, String, String?, TargetEntry?) -> Unit,
     preselected: CustomerDto? = null,
-    targetHint: (String) -> String? = { null }
+    targetHint: (String) -> String? = { null },
+    targets: AddVisitTargets? = null
 ) {
     val today = todayIso()
     val defaultDate = initialDate?.takeIf { isPlannableDate(it, today) }
@@ -595,6 +626,8 @@ fun AddVisitForm(
     var notes by rememberSaveable { mutableStateOf("") }
     var showPicker by remember { mutableStateOf(false) }
     var triedSubmit by remember { mutableStateOf(false) }
+    var entry by remember(selected?.id) { mutableStateOf(TargetMath.entryOf(selected?.let { targets?.saved?.get(it.id) })) }
+    val targetEditable = targets != null && targets.canEdit && TargetMath.monthOf(date) == Pair(targets.year, targets.month)
 
     Column(
         Modifier
@@ -616,7 +649,9 @@ fun AddVisitForm(
             onClearSelection = { selected = null }
         )
         if (triedSubmit && selected == null) Text("Choose an outlet to continue.", fontSize = 13.sp, color = ErrorRed)
-        selected?.let { c -> targetHint(c.id)?.let { Text("This outlet: $it", fontSize = 13.sp, color = BrandGoldDark, fontWeight = FontWeight.SemiBold) } }
+        if (targets == null) {
+            selected?.let { c -> targetHint(c.id)?.let { Text("This outlet: $it", fontSize = 13.sp, color = BrandGoldDark, fontWeight = FontWeight.SemiBold) } }
+        }
 
         FieldBlock("Planned date") {
             Row(
@@ -640,6 +675,27 @@ fun AddVisitForm(
 
         FieldBlock("Priority") {
             PrioritySelector(priority) { priority = it }
+        }
+
+        if (targets != null && selected != null) {
+            val c = selected!!
+            val saved = targets.saved[c.id]
+            FieldBlock("Outlet target for ${MONTHS[targets.month - 1]} (optional)") {
+                when {
+                    TargetMath.monthOf(date) != Pair(targets.year, targets.month) ->
+                        Text("This visit is in another month. Set that month's outlet targets from its plan.", fontSize = 13.sp, color = TextSecondary)
+                    !targets.canEdit -> {
+                        saved?.let { Text("This outlet: ${outletTargetLine(it)}", fontSize = 13.sp, color = BrandGoldDark, fontWeight = FontWeight.SemiBold) }
+                        targets.readOnlyReason?.let { Text(it, fontSize = 13.sp, color = TextSecondary) }
+                    }
+                    else -> {
+                        OutletFacts(saved, targets.lastMonth[c.id])
+                        TargetFields(entry, { entry = it }, targets.target?.let { TargetMath.leftWith(it, targets.saved.values, c.id, entry) })
+                        Text(if (saved == null) "Leave the boxes empty if you don't want a target for this outlet." else "Change the amounts to update this outlet's target.",
+                            fontSize = 12.sp, color = TextSubtle)
+                    }
+                }
+            }
         }
 
         FieldBlock("Visit objective (optional)") {
@@ -666,7 +722,7 @@ fun AddVisitForm(
                     triedSubmit = true
                     val c = selected ?: return@PrimaryButton
                     if (!isPlannableDate(date)) return@PrimaryButton
-                    onSubmit(c, date, priority, notes.ifBlank { null })
+                    onSubmit(c, date, priority, notes.ifBlank { null }, if (targetEditable) entry else null)
                 },
                 loading = isSaving,
                 modifier = Modifier.weight(1.4f)
@@ -806,65 +862,57 @@ private fun VisitActionsSheet(
     )
 }
 
-/** Release 3.5: the FOS's own Target vs Achievement for the month (read-only; set by the Team Leader / admin). */
+/** Release 3.5: what the add-visit form needs to set the outlet's target together with the visit. */
+data class AddVisitTargets(
+    val year: Int,
+    val month: Int,
+    val canEdit: Boolean,
+    val readOnlyReason: String?,
+    val target: com.fieldtrackpro.android.data.model.PlanTargetDto?,
+    val saved: Map<String, com.fieldtrackpro.android.data.model.OutletTargetDto>,
+    val lastMonth: Map<String, String>,
+)
+
+/** Null for a Team Leader (he does not set outlet targets) or before the target plan has loaded. */
+internal fun addVisitTargetsOf(ui: MonthlyPlanUiState): AddVisitTargets? {
+    val plan = ui.myTargetPlan ?: return null
+    if (ui.isTeamLeader || plan.me == null) return null
+    return AddVisitTargets(ui.year, ui.month, ui.canEditTargets, ui.targetsReadOnlyReason, ui.myTarget, ui.outletTargets, ui.lastMonthSales)
+}
+
+/** One line on the Visits tab: own target progress and what is still to split; opens the Targets tab. */
 @Composable
-internal fun TargetsCard(
-    summary: com.fieldtrackpro.android.data.model.TargetSummaryDto,
-    myPlan: com.fieldtrackpro.android.data.model.MyTargetPlanDto? = null,
-    onOpenOutletPlan: () -> Unit = {}
-) {
-    val t = summary.totals
-    fun rupees(v: String): String = try {
-        val n = java.math.BigDecimal(v).setScale(0, java.math.RoundingMode.HALF_UP)
-        "\u20B9" + java.text.NumberFormat.getIntegerInstance(java.util.Locale("en", "IN")).format(n)
-    } catch (e: Exception) { "\u20B9$v" }
-    androidx.compose.material3.Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = BrandWhite)
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("My targets", fontFamily = LeagueSpartanFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = BrandNavy)
-            summary.goals?.takeIf { it.fosWithGoal > 0 }?.let { g ->
-                Text("Monthly goal (set by your Team Leader)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary)
-                val salesPctText = g.salesPct?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "-"
-                val collPctText = g.collectionPct?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "-"
-                Text("Sales " + rupees(g.salesAchieved) + " of " + rupees(g.salesGoal) + " · " + salesPctText, fontSize = 12.sp, color = TextSecondary)
-                Text("Collection " + rupees(g.collectionAchieved) + " of " + rupees(g.collectionGoal) + " · " + collPctText, fontSize = 12.sp, color = TextSecondary)
-            }
-            listOf(
-                Triple("Sales", t.salesPct, listOf(t.salesTarget, t.salesAchieved, t.salesRemaining)),
-                Triple("Collection", t.collectionPct, listOf(t.collectionTarget, t.collectionAchieved, t.collectionRemaining))
-            ).forEach { (label, pctValue, v) ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth()) {
-                        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary, modifier = Modifier.weight(1f))
-                        Text(pctValue?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "-", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BrandNavy)
-                    }
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { ((pctValue ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat() },
-                        modifier = Modifier.fillMaxWidth().height(8.dp),
-                        color = BrandNavy, trackColor = Navy50
-                    )
-                    Text("Target ${rupees(v[0])} \u00B7 Achieved ${rupees(v[1])} \u00B7 Remaining ${rupees(v[2])}", fontSize = 12.sp, color = TextSecondary)
+internal fun TargetStrip(ui: MonthlyPlanUiState, onOpen: () -> Unit) {
+    val me = ui.myTargetPlan?.me
+    val team = ui.myTargetPlan?.teams?.firstOrNull()
+    val (title, line) = when {
+        me != null && me.target.set -> {
+            val left = ui.planLeft
+            "My target: sales ${TargetMath.compact(me.actual.salesAchieved)} of ${TargetMath.compact(me.target.salesGoal)}" +
+                (me.salesPct?.let { " · ${Math.round(it)}%" } ?: "") to
+                when {
+                    left == null -> null
+                    left.over -> "Outlet targets are over your target - fix them"
+                    left.done -> "Fully split across outlets"
+                    else -> "${TargetMath.compact(left.sales)} sales still to split across outlets"
                 }
+        }
+        team != null && team.set -> "Team target: sales ${TargetMath.compact(team.salesAchieved)} of ${TargetMath.compact(team.salesTarget)}" +
+            (team.salesPct?.let { " · ${Math.round(it)}%" } ?: "") to "See your field officers"
+        me != null -> "No target for this month yet" to "Your Team Leader assigns it"
+        else -> return
+    }
+    Surface(shape = RoundedCornerShape(16.dp), color = BrandWhite,
+        modifier = Modifier.fillMaxWidth().border(1.dp, BrandLightGray, RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onOpen)
+            .testTag("target-strip")) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontFamily = LeagueSpartanFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = BrandNavy,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                line?.let { Text(it, fontSize = 13.sp, color = BrandGoldDark, fontWeight = FontWeight.SemiBold) }
             }
-            Text("Collection target = current ${rupees(t.currentCollectionTarget)} + old outstanding ${rupees(t.oldOutstandingCollectionTarget)}", fontSize = 12.sp, color = TextSubtle)
-            myPlan?.me?.takeIf { it.target.set }?.let { me ->
-                val op = me.outletPlanning
-                Text(
-                    when {
-                        op.overPlanned -> "Your outlet targets add up to more than your target - fix them."
-                        op.complete -> "Your whole target is split across outlets."
-                        else -> "Still to split across outlets: sales ${rupees(op.stillToPlanSales)} · collection ${rupees(op.stillToPlanCollection)}"
-                    },
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (op.overPlanned) ErrorRed else if (op.complete) SuccessGreen else BrandGoldDark
-                )
-                OutlineButton(
-                    text = if (myPlan.canPlanOutlets) "Split my target across outlets" else "See my outlet targets",
-                    onClick = onOpenOutletPlan, modifier = Modifier.fillMaxWidth()
-                )
-            }
+            Text("Targets", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BrandNavy)
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = BrandNavy)
         }
     }
 }

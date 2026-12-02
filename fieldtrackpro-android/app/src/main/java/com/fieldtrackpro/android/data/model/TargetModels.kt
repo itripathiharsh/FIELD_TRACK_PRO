@@ -60,7 +60,9 @@ data class PlanTargetDto(
 
 data class PlanActualDto(
     @SerializedName("sales_achieved") val salesAchieved: String = "0",
-    @SerializedName("collection_achieved") val collectionAchieved: String = "0"
+    @SerializedName("collection_achieved") val collectionAchieved: String = "0",
+    @SerializedName("current_collection_achieved") val currentCollectionAchieved: String = "0",
+    @SerializedName("old_outstanding_collection_achieved") val oldOutstandingCollectionAchieved: String = "0"
 )
 
 data class PlanOutletPlanningDto(
@@ -77,7 +79,36 @@ data class PlanFosDto(
     @SerializedName("employee_name") val employeeName: String? = null,
     @SerializedName("target") val target: PlanTargetDto = PlanTargetDto(),
     @SerializedName("actual") val actual: PlanActualDto = PlanActualDto(),
+    @SerializedName("sales_pct") val salesPct: Double? = null,
+    @SerializedName("collection_pct") val collectionPct: Double? = null,
+    @SerializedName("sales_remaining") val salesRemaining: String = "0",
+    @SerializedName("collection_remaining") val collectionRemaining: String = "0",
     @SerializedName("outlet_planning") val outletPlanning: PlanOutletPlanningDto = PlanOutletPlanningDto()
+)
+
+/** Amounts of one level (Team Leader target) still free to give to field officers. */
+data class PlanAmountsDto(
+    @SerializedName("sales_target") val salesTarget: String = "0",
+    @SerializedName("current_collection_target") val currentCollectionTarget: String = "0",
+    @SerializedName("old_outstanding_collection_target") val oldOutstandingCollectionTarget: String = "0"
+)
+
+/** A Team Leader's team for the month (GET /targets/plan as a Team Leader): his target, actuals and his FOS. */
+data class PlanTeamDto(
+    @SerializedName("team_leader_id") val teamLeaderId: String,
+    @SerializedName("team_leader_name") val teamLeaderName: String? = null,
+    @SerializedName("set") val set: Boolean = false,
+    @SerializedName("sales_target") val salesTarget: String = "0",
+    @SerializedName("current_collection_target") val currentCollectionTarget: String = "0",
+    @SerializedName("old_outstanding_collection_target") val oldOutstandingCollectionTarget: String = "0",
+    @SerializedName("collection_target") val collectionTarget: String = "0",
+    @SerializedName("sales_achieved") val salesAchieved: String = "0",
+    @SerializedName("collection_achieved") val collectionAchieved: String = "0",
+    @SerializedName("sales_pct") val salesPct: Double? = null,
+    @SerializedName("collection_pct") val collectionPct: Double? = null,
+    @SerializedName("allocated") val allocated: PlanAmountsDto? = null,
+    @SerializedName("unallocated") val unallocated: PlanAmountsDto? = null,
+    @SerializedName("fos") val fos: List<PlanFosDto> = emptyList()
 )
 
 /** GET /targets/plan as seen by a FOS: his own target and whether he may plan outlets this month. */
@@ -87,7 +118,9 @@ data class MyTargetPlanDto(
     @SerializedName("locked") val locked: Boolean = false,
     @SerializedName("past_month") val pastMonth: Boolean = false,
     @SerializedName("me") val me: PlanFosDto? = null,
-    @SerializedName("can_plan_outlets") val canPlanOutlets: Boolean = false
+    @SerializedName("can_plan_outlets") val canPlanOutlets: Boolean = false,
+    /** Team Leader viewer: his own team. */
+    @SerializedName("teams") val teams: List<PlanTeamDto> = emptyList()
 )
 
 /** One outlet target row (GET /targets). */
@@ -105,7 +138,10 @@ data class OutletTargetDto(
     @SerializedName("old_outstanding_collection_target") val oldOutstandingCollectionTarget: String = "0",
     @SerializedName("total_collection_target") val totalCollectionTarget: String = "0",
     @SerializedName("collection_achieved") val collectionAchieved: String = "0",
-    @SerializedName("collection_remaining") val collectionRemaining: String = "0"
+    @SerializedName("current_collection_achieved") val currentCollectionAchieved: String = "0",
+    @SerializedName("old_outstanding_collection_achieved") val oldOutstandingCollectionAchieved: String = "0",
+    @SerializedName("collection_remaining") val collectionRemaining: String = "0",
+    @SerializedName("collection_pct") val collectionPct: Double? = null
 )
 
 data class OutletTargetListDto(
@@ -135,3 +171,5 @@ data class OutletTargetInputDto(
 data class OutletTargetBulkRequest(@SerializedName("targets") val targets: List<OutletTargetInputDto>)
 
 data class OutletTargetBulkResponse(@SerializedName("saved") val saved: Int = 0)
+
+data class OutletTargetSavedDto(@SerializedName("id") val id: String? = null)

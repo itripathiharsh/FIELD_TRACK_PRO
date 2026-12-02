@@ -51,8 +51,45 @@ data class MonthlyPlanUiState(
     val errorMessage: String? = null,
     val successMessage: String? = null,
     /** User id the current plan belongs to (a different signed-in user must never see it). */
-    val loadedForUserId: String? = null
+    val loadedForUserId: String? = null,
+    /** Release 3.5: "VISITS" or "TARGETS" (the target dashboard of the month). */
+    val tab: String = TAB_VISITS,
+    /** Target vs achieved of the 3 months before [year]/[month] and this one, oldest first. */
+    val history: List<TargetMonthPoint> = emptyList(),
+    val historyLoading: Boolean = false,
+    /** The FOS's assigned outlets with last month's sales (searchable in the Targets tab). */
+    val myOutlets: List<com.fieldtrackpro.android.data.model.SuggestedOutletDto> = emptyList(),
+    val myOutletsLoading: Boolean = false,
+    /** Saving / removing one outlet target from the Targets tab. */
+    val targetSaving: Boolean = false
 ) {
+    /** The FOS's own monthly target when one is set (null for a Team Leader or when not assigned yet). */
+    val myTarget: com.fieldtrackpro.android.data.model.PlanTargetDto?
+        get() = myTargetPlan?.me?.target?.takeIf { it.set }
+
+    /** He may set outlet targets for this month (own target set, month open, not in the past). */
+    val canEditTargets: Boolean get() = myTargetPlan?.canPlanOutlets == true && myTarget != null
+
+    val isTeamLeader: Boolean get() = myTargetPlan?.viewer == "TEAM_LEADER"
+
+    /** What is still to split across outlets with the saved outlet targets. */
+    val planLeft: PlanLeft? get() = myTarget?.let { TargetMath.leftWith(it, outletTargets.values, null, null) }
+
+    /** Last month's sales by outlet id (planning hint). */
+    val lastMonthSales: Map<String, String> get() = myOutlets.associate { it.customerId to it.lastMonthSales }
+
+    /** Why outlet targets cannot be changed (null = they can). */
+    val targetsReadOnlyReason: String?
+        get() = when {
+            myTargetPlan == null -> null
+            isTeamLeader -> "Your field officers set their own outlet targets."
+            myTarget == null -> "Your Team Leader has not assigned your target for this month yet."
+            myTargetPlan.locked -> "This month is closed: targets are locked."
+            myTargetPlan.pastMonth -> "This month is over: only an admin can change it."
+            !myTargetPlan.canPlanOutlets -> "You cannot change targets for this month."
+            else -> null
+        }
+
     val visibleVisits: List<PlannedVisitDto>
         get() = (plan?.plannedVisits ?: emptyList()).filter { it.status != "CANCELLED" }
 
@@ -81,6 +118,9 @@ data class MonthlyPlanUiState(
 }
 
 /** Monthly numbers derived from the loaded plan (and analytics when available). Pure; unit tested. */
+const val TAB_VISITS = "VISITS"
+const val TAB_TARGETS = "TARGETS"
+
 data class PlanSummary(val planned: Int, val completed: Int, val remaining: Int, val activeDays: Int, val completionPercent: Int)
 
 fun summarize(plan: MonthlyVisitPlanDto, analytics: EmployeeMonthlyAnalyticsDto?): PlanSummary {
@@ -167,7 +207,9 @@ class MonthlyPlanningViewModel(
                 analytics = if (sameMonth) it.analytics else null,
                 targets = if (sameMonth) it.targets else null,
                 outletTargets = if (sameMonth) it.outletTargets else emptyMap(),
-                myTargetPlan = if (sameMonth) it.myTargetPlan else null
+                myTargetPlan = if (sameMonth) it.myTargetPlan else null,
+                history = if (sameMonth) it.history else emptyList(),
+                myOutlets = if (sameMonth) it.myOutlets else emptyList()
             )
         }
         loadJob = viewModelScope.launch {
@@ -195,7 +237,7 @@ class MonthlyPlanningViewModel(
                         loadErrorMessage = null,
                         loadedForUserId = currentUserId()
                     )
-                }
+                }.also { if (_uiState.value.tab == TAB_TARGETS) loadTargetExtras() }
                 is Resource.Error -> {
                     val kind = classify(planRes.code)
                     _uiState.update {
@@ -234,6 +276,163 @@ class MonthlyPlanningViewModel(
                     targets = (summary as? Resource.Success)?.data ?: st.targets,
                     outletTargets = (outlets as? Resource.Success)?.data?.rows?.associateBy { r -> r.customerId } ?: st.outletTargets,
                     myTargetPlan = (mine as? Resource.Success)?.data ?: st.myTargetPlan
+                )
+            }
+        }
+    }
+
+    // ---- Release 3.5: Targets tab ---------------------------------------------------------------------------
+
+    fun setTab(tab: String) {
+        _uiState.update { it.copy(tab = tab) }
+        if (tab == TAB_TARGETS && _uiState.value.hasLoadedPlan) loadTargetExtras()
+    }
+
+    /** History (3 months before + this one) and the FOS's outlets; each loaded once per month. */
+    fun loadTargetExtras(force: Boolean = false) {
+        val s = _uiState.value
+        if (force || (s.history.isEmpty() && !s.historyLoading)) loadHistory()
+        if (force || (s.myOutlets.isEmpty() && !s.myOutletsLoading)) loadMyOutlets()
+    }
+
+    private fun pointOf(year: Int, month: Int, p: com.fieldtrackpro.android.data.model.MyTargetPlanDto?): TargetMonthPoint {
+        val me = p?.me
+        val team = p?.teams?.firstOrNull()
+        val zero = java.math.BigDecimal.ZERO
+        return when {
+            me != null -> TargetMonthPoint(year, month, me.target.set,
+                TargetMath.amount(me.target.salesGoal), TargetMath.amount(me.actual.salesAchieved),
+                TargetMath.amount(me.target.collectionGoal), TargetMath.amount(me.actual.collectionAchieved))
+            team != null -> TargetMonthPoint(year, month, team.set,
+                TargetMath.amount(team.salesTarget), TargetMath.amount(team.salesAchieved),
+                TargetMath.amount(team.collectionTarget), TargetMath.amount(team.collectionAchieved))
+            else -> TargetMonthPoint(year, month, false, zero, zero, zero, zero)
+        }
+    }
+
+    private fun loadHistory() {
+        val s = _uiState.value
+        val y0 = s.year
+        val m0 = s.month
+        _uiState.update { it.copy(historyLoading = true) }
+        viewModelScope.launch {
+            val months = (3 downTo 1).map { back ->
+                val idx = y0 * 12 + (m0 - 1) - back
+                Pair(idx / 12, idx % 12 + 1)
+            }
+            val calls = months.map { (y, m) -> async { Triple(y, m, planningRepository.getMyTargetPlan(y, m)) } }
+            val points = calls.map { it.await() }.map { (y, m, r) -> pointOf(y, m, (r as? Resource.Success)?.data) }
+            _uiState.update { st ->
+                if (st.year != y0 || st.month != m0) st
+                else st.copy(historyLoading = false, history = points + pointOf(y0, m0, st.myTargetPlan))
+            }
+        }
+    }
+
+    private fun loadMyOutlets() {
+        val s = _uiState.value
+        val me = s.myTargetPlan?.me ?: return
+        val y0 = s.year
+        val m0 = s.month
+        _uiState.update { it.copy(myOutletsLoading = true) }
+        viewModelScope.launch {
+            val r = planningRepository.suggestOutlets(me.employeeId, y0, m0)
+            _uiState.update { st ->
+                if (st.year != y0 || st.month != m0) st
+                else st.copy(myOutletsLoading = false, myOutlets = (r as? Resource.Success)?.data ?: st.myOutlets,
+                    errorMessage = (r as? Resource.Error)?.message ?: st.errorMessage)
+            }
+        }
+    }
+
+    /** Checks an outlet target before sending it; returns the reason it cannot be saved (null = fine). */
+    internal fun targetProblem(s: MonthlyPlanUiState, customerId: String, entry: TargetEntry): String? {
+        if (!s.canEditTargets) return s.targetsReadOnlyReason ?: "No target is set for this month."
+        val target = s.myTarget ?: return "No target is set for this month."
+        val left = TargetMath.leftWith(target, s.outletTargets.values, customerId, entry)
+        if (left.over) {
+            val parts = listOfNotNull(
+                ("sales by " + TargetMath.inr(left.sales.negate())).takeIf { left.sales.signum() < 0 },
+                ("current collection by " + TargetMath.inr(left.current.negate())).takeIf { left.current.signum() < 0 },
+                ("old outstanding by " + TargetMath.inr(left.old.negate())).takeIf { left.old.signum() < 0 })
+            return "This is more than your monthly target: over on " + parts.joinToString(", ") + "."
+        }
+        return null
+    }
+
+    private fun inputOf(s: MonthlyPlanUiState, customerId: String, entry: TargetEntry) =
+        com.fieldtrackpro.android.data.model.OutletTargetInputDto(
+            month = TargetMath.ym(s.year, s.month), employeeId = s.myTargetPlan!!.me!!.employeeId, customerId = customerId,
+            salesTarget = TargetMath.amount(entry.sales).toPlainString(),
+            currentCollectionTarget = TargetMath.amount(entry.current).toPlainString(),
+            oldOutstandingCollectionTarget = TargetMath.amount(entry.old).toPlainString())
+
+    /** Saves one outlet's target for the shown month (Targets tab). */
+    fun saveOutletTarget(customerId: String, outletName: String, entry: TargetEntry, onResult: (Boolean) -> Unit = {}) {
+        val s = _uiState.value
+        if (s.targetSaving) return
+        val problem = targetProblem(s, customerId, entry)
+        if (problem != null) {
+            _uiState.update { it.copy(errorMessage = problem) }
+            onResult(false)
+            return
+        }
+        _uiState.update { it.copy(targetSaving = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val r = planningRepository.saveOutletTarget(inputOf(s, customerId, entry))) {
+                is Resource.Success -> {
+                    reloadTargetsNow(s.year, s.month)
+                    _uiState.update { it.copy(targetSaving = false, successMessage = "Target saved for $outletName") }
+                    onResult(true)
+                }
+                is Resource.Error -> {
+                    _uiState.update { it.copy(targetSaving = false, errorMessage = r.message) }
+                    onResult(false)
+                }
+                else -> {
+                    _uiState.update { it.copy(targetSaving = false) }
+                    onResult(false)
+                }
+            }
+        }
+    }
+
+    fun removeOutletTarget(t: com.fieldtrackpro.android.data.model.OutletTargetDto, onResult: (Boolean) -> Unit = {}) {
+        val s = _uiState.value
+        if (s.targetSaving || !s.canEditTargets) return
+        _uiState.update { it.copy(targetSaving = true, errorMessage = null) }
+        viewModelScope.launch {
+            when (val r = planningRepository.deleteOutletTarget(t.id)) {
+                is Resource.Success -> {
+                    reloadTargetsNow(s.year, s.month)
+                    _uiState.update { it.copy(targetSaving = false, successMessage = "Target removed for ${t.outletName ?: "the outlet"}") }
+                    onResult(true)
+                }
+                is Resource.Error -> {
+                    _uiState.update { it.copy(targetSaving = false, errorMessage = r.message) }
+                    onResult(false)
+                }
+                else -> {
+                    _uiState.update { it.copy(targetSaving = false) }
+                    onResult(false)
+                }
+            }
+        }
+    }
+
+    /** Re-reads the outlet targets and own plan (achievement, still to split) and refreshes this month's history point. */
+    private suspend fun reloadTargetsNow(year: Int, month: Int) {
+        val outlets = planningRepository.getMyOutletTargets(year, month)
+        val mine = planningRepository.getMyTargetPlan(year, month)
+        val summary = planningRepository.getMyTargetSummary(year = year, month = month)
+        _uiState.update { st ->
+            if (st.year != year || st.month != month) st else {
+                val plan = (mine as? Resource.Success)?.data ?: st.myTargetPlan
+                st.copy(
+                    outletTargets = (outlets as? Resource.Success)?.data?.rows?.associateBy { r -> r.customerId } ?: st.outletTargets,
+                    myTargetPlan = plan,
+                    targets = (summary as? Resource.Success)?.data ?: st.targets,
+                    history = if (st.history.isEmpty()) st.history else st.history.dropLast(1) + pointOf(year, month, plan)
                 )
             }
         }
@@ -308,14 +507,46 @@ class MonthlyPlanningViewModel(
         }
     }
 
+    /**
+     * True when [entry] should be saved as the outlet's target together with a visit on [plannedDate]: the visit is
+     * in the shown month, he may set targets, and the amounts differ from what is saved (a new outlet with all
+     * boxes empty / 0 saves no target - the target part is optional).
+     */
+    internal fun wantsTarget(s: MonthlyPlanUiState, customerId: String, plannedDate: String, entry: TargetEntry?): Boolean {
+        if (entry == null || !s.canEditTargets) return false
+        if (TargetMath.monthOf(plannedDate) != Pair(s.year, s.month)) return false
+        val saved = s.outletTargets[customerId]
+        if (saved == null && entry.isZero) return false
+        return TargetMath.changed(saved, entry)
+    }
+
     fun createPlannedVisit(
         customerId: String,
         plannedDate: String,
         priority: String = "MEDIUM",
         visitType: String = "PLANNED",
         notes: String? = null,
+        target: TargetEntry? = null,
         onResult: (Boolean, String?) -> Unit = { _, _ -> }
-    ) = runAction({ "Visit planned for ${it?.customerName ?: "the customer"}" }, onResult) {
+    ) {
+        val s = _uiState.value
+        val withTarget = wantsTarget(s, customerId, plannedDate, target)
+        if (withTarget) {
+            val problem = targetProblem(s, customerId, target!!)
+            if (problem != null) {
+                _uiState.update { it.copy(errorMessage = problem) }
+                onResult(false, problem)
+                return
+            }
+        }
+        runAction({ "Visit planned for ${it?.customerName ?: "the customer"}" + if (withTarget) " · target saved" else "" }, onResult) {
+            // The target first: if the server refuses it, no visit is created and his amounts stay in the form.
+            val refused = if (withTarget) planningRepository.saveOutletTarget(inputOf(s, customerId, target!!)) as? Resource.Error else null
+            refused ?: createVisitOnly(customerId, plannedDate, priority, visitType, notes)
+        }
+    }
+
+    private suspend fun createVisitOnly(customerId: String, plannedDate: String, priority: String, visitType: String, notes: String?) =
         planningRepository.createPlannedVisit(
             PlannedVisitCreateRequest(
                 customerId = customerId,
@@ -325,7 +556,6 @@ class MonthlyPlanningViewModel(
                 notes = notes?.trim()?.ifBlank { null }
             )
         )
-    }
 
     fun updatePlannedVisit(
         visitId: String,
