@@ -731,6 +731,15 @@ def iso_in(hours: float = 1.0) -> str:
     return (datetime.now(tz=timezone.utc) + timedelta(hours=hours)).isoformat()
 
 
+def iso_later_today_ist() -> str:
+    """A moment later TODAY in India: one hour from now, but never past 23:59 IST (the 'today' endpoints use the
+    IST date, so 'now + 1 h' after 23:00 IST would fall on tomorrow and the test would fail every night)."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    now = datetime.now(tz=ist)
+    end_of_day = now.replace(hour=23, minute=59, second=0, microsecond=0)
+    return min(now + timedelta(hours=1), max(end_of_day, now + timedelta(seconds=30))).astimezone(timezone.utc).isoformat()
+
+
 async def create_visit(
     client: AsyncClient,
     admin_headers: dict[str, str],

@@ -83,6 +83,9 @@ _ACCOUNTANT_WRITE_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/outlet-mapping/rename"),
     ("POST", "/outlet-mapping/brand"),
     ("POST", "/outlet-mapping/outlet-code"),
+    # Her own dashboard layout (release 3.5): personal, never shared, changes no business data
+    ("PUT", "/dashboard/preferences"),
+    ("DELETE", "/dashboard/preferences"),
 })
 
 # Self-service writes an accountant may make on endpoints without a role check (own session / password /

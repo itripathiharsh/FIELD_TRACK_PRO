@@ -166,8 +166,11 @@ async def test_planned_vs_actual_matching_and_metrics(client: AsyncClient, analy
         past_date_1 = date(today.year, today.month, 1)
         past_date_2 = date(today.year, today.month, 1)
     
-    # Future date in current month (or next month if near end)
-    future_date = today + timedelta(days=5)
+    # An upcoming date INSIDE the analysed month: today + 5 days, capped at the month's last day (today itself on
+    # the last day - planning for today is allowed). Without the cap the test failed in the last days of a month.
+    import calendar
+    month_end = date(today.year, today.month, calendar.monthrange(today.year, today.month)[1])
+    future_date = min(today + timedelta(days=5), month_end)
 
     year = today.year
     month = today.month

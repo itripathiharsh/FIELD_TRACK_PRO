@@ -443,6 +443,7 @@ async def test_existing_saved_targets_are_kept_and_reported(h, present):
     rahul = next(f for f in vt["fos"] if f["employee_id"] == str(h["rahul"]))
     assert rahul["target"]["sales_goal"] == f"{20 * L}.00"                     # shown as saved
     assert {fl["code"] for fl in rahul["flags"]} == {"TEAM_TARGET_MISSING", "OUTLETS_EXCEED_TARGET"}
+    assert rahul["outlet_planning"]["over_planned"] is True and rahul["outlet_planning"]["complete"] is False
     assert {(i["name"], i["code"]) for i in p["reconciliation"]} >= {
         (rahul["employee_name"], "TEAM_TARGET_MISSING"), (rahul["employee_name"], "OUTLETS_EXCEED_TARGET")}
     assert vt["set"] is False                                    # no Team Leader target was invented
@@ -455,3 +456,30 @@ async def test_existing_saved_targets_are_kept_and_reported(h, present):
         assert (t.sales_target, t.customer_id) == (D(25 * L), h["O1"])
         assert (await s.execute(select(TeamLeaderTarget).where(
             TeamLeaderTarget.team_leader_id == h["vikas"]))).scalar_one_or_none() is None
+
+
+@requires_db
+@pytest.mark.asyncio
+async def test_deactivated_officer_target_is_kept_but_not_counted(h, present):
+    """The planning view lists active officers only, so the caps do the same: the Team Leader can hand a deactivated
+    officer's share to someone else, and that officer's saved target is never changed."""
+    from sqlalchemy import update
+    c, vk = h["c"], tok(h["u_vikas"])
+    await setup_vikas_team(h)                                     # 1 Cr fully allocated: f5 holds 15 L
+    r = await c.post("/api/v1/targets/goals", headers=vk, json={"goals": [goal(h, "f2", 35 * L, 750_000, 375_000)]})
+    assert r.status_code == 422                                   # still counted while f5 is active
+    async with AsyncSessionLocal() as s:
+        await s.execute(update(User).where(User.id == h["u_f5"].id).values(is_active=False))
+        await s.commit()
+    try:
+        team = (await plan(h, "vikas"))["teams"][0]
+        assert D(team["unallocated"]["sales_target"]) == 15 * L and team["fos_count"] == 4
+        r = await c.post("/api/v1/targets/goals", headers=vk, json={"goals": [goal(h, "f2", 35 * L, 750_000, 375_000)]})
+        assert r.status_code == 200, r.text
+        async with AsyncSessionLocal() as s:
+            g = (await s.execute(select(MonthlyGoal).where(MonthlyGoal.employee_id == h["f5"], MonthlyGoal.week == 0))).scalar_one()
+            assert g.sales_goal == D(15 * L)                      # kept as saved
+    finally:
+        async with AsyncSessionLocal() as s:
+            await s.execute(update(User).where(User.id == h["u_f5"].id).values(is_active=True))
+            await s.commit()

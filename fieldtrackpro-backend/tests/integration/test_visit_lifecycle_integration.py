@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import pytest
 from httpx import AsyncClient
 
-from tests.integration.conftest import create_visit, iso_in, requires_db
+from tests.integration.conftest import create_visit, iso_in, iso_later_today_ist, requires_db
 
 pytestmark = [requires_db, pytest.mark.integration, pytest.mark.asyncio]
 
@@ -109,11 +109,11 @@ async def test_employee_today_endpoint_returns_only_own_visits(
 ):
     mine = await create_visit(
         client, admin_headers, seeded_world["customer_id"],
-        seeded_world["employee_id"], created_visits, scheduled_at=iso_in(1),
+        seeded_world["employee_id"], created_visits, scheduled_at=iso_later_today_ist(),
     )
     theirs = await create_visit(
         client, admin_headers, seeded_world["customer_id"],
-        seeded_world["other_employee_id"], created_visits, scheduled_at=iso_in(1),
+        seeded_world["other_employee_id"], created_visits, scheduled_at=iso_later_today_ist(),
     )
 
     resp = await client.get("/api/v1/visits/me/today", headers=employee_headers)

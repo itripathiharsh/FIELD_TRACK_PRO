@@ -460,7 +460,7 @@ async def test_employee_account_deletion_preserves_visits_and_anonymises(client,
 async def test_last_active_admin_cannot_delete_but_can_once_another_exists(client, seeded_world):
     # Park every other active admin so exactly one remains.
     with db_cursor(privileged=True) as cur:
-        cur.execute("SELECT id FROM users WHERE role='ADMIN' AND is_active=true")
+        cur.execute("SELECT id FROM users WHERE role IN ('ADMIN', 'SUPER_ADMIN') AND is_active=true")  # every admin role counts
         parked = [r["id"] for r in cur.fetchall()]
         if parked:
             cur.execute("UPDATE users SET is_active=false WHERE id = ANY(%s::uuid[])", (parked,))
@@ -516,7 +516,7 @@ async def test_concurrent_admin_self_deletions_never_leave_zero_admins(client, s
     the TOCTOU race where each only saw the OTHER still active and both passed.
     """
     with db_cursor(privileged=True) as cur:
-        cur.execute("SELECT id FROM users WHERE role='ADMIN' AND is_active=true")
+        cur.execute("SELECT id FROM users WHERE role IN ('ADMIN', 'SUPER_ADMIN') AND is_active=true")  # every admin role counts
         parked = [r["id"] for r in cur.fetchall()]
         if parked:
             cur.execute("UPDATE users SET is_active=false WHERE id = ANY(%s::uuid[])", (parked,))

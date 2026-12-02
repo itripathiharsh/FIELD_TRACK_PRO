@@ -152,8 +152,11 @@ async def _sum_goals(session, year, month, employee_ids: list, exclude: Optional
 
 
 async def _team(session, tl_id) -> list[uuid.UUID]:
+    """The Team Leader's field officers whose login is active - the same people the planning view lists, so a cap
+    never counts a target the Team Leader cannot see (a deactivated officer's saved target is kept, not counted)."""
     return [i for (i,) in (await session.execute(
-        select(Employee.id).where(Employee.reports_to_employee_id == tl_id))).all()]
+        select(Employee.id).join(User, User.id == Employee.user_id).where(
+            Employee.reports_to_employee_id == tl_id, User.is_active.is_(True)))).all()]
 
 
 async def _direct_fos(session) -> list[uuid.UUID]:
@@ -163,7 +166,8 @@ async def _direct_fos(session) -> list[uuid.UUID]:
     leads = set(await active_team_leader_ids(session))
     return [i for i, r in (await session.execute(
         select(Employee.id, Employee.reports_to_employee_id).join(U, U.id == Employee.user_id).where(
-            U.role == Role.EMPLOYEE, Employee.is_team_leader.is_(False)))).all() if r is None or r not in leads]
+            U.role == Role.EMPLOYEE, U.is_active.is_(True), Employee.is_team_leader.is_(False)))).all()
+            if r is None or r not in leads]
 
 
 async def active_team_leader_ids(session) -> list[uuid.UUID]:
@@ -404,7 +408,9 @@ async def get_plan(session, user: User, year: int, month: int) -> dict[str, Any]
             "outlet_planning": {"planned_sales": r["planned"]["sales"], "planned_collection": r["planned"]["collection"],
                                 "still_to_plan_sales": r["planned"]["sales_gap"],
                                 "still_to_plan_collection": r["planned"]["collection_gap"],
-                                "complete": m["set"] and Decimal(r["planned"]["sales_gap"]) == 0
+                                # more planned than the target (saved before the caps) is not "complete"
+                                "over_planned": bool(over),
+                                "complete": m["set"] and not over and Decimal(r["planned"]["sales_gap"]) == 0
                                 and Decimal(r["planned"]["collection_gap"]) == 0},
             "outlets_counted": r["outlets_counted"], "shared_outlets_not_counted": r["shared_outlets_not_counted"],
             "weeks": r["weeks"],
