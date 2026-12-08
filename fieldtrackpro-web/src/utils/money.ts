@@ -41,6 +41,22 @@ export function clampAmountInput(raw: string): string {
   return `${whole}.${frac}`;
 }
 
+/**
+ * Show a typed amount with Indian digit grouping while the user types: "2500000" -> "25,00,000",
+ * "1234567.5" -> "12,34,567.5", "250000." -> "2,50,000." (the trailing dot is kept so decimals can be typed).
+ * Display only: the input's onChange strips the commas again, so the stored value stays a plain number.
+ */
+export function groupIndianInput(raw: string | number | null | undefined): string {
+  const s = String(raw ?? '');
+  if (!s) return '';
+  const dot = s.indexOf('.');
+  const whole = (dot === -1 ? s : s.slice(0, dot)).replace(/[^\d]/g, '');
+  const frac = dot === -1 ? null : s.slice(dot + 1).replace(/[^\d]/g, '');
+  const w = whole.replace(/^0+(?=\d)/, '');
+  const grouped = w.length > 3 ? `${w.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${w.slice(-3)}` : w;
+  return frac === null ? grouped : `${grouped || '0'}.${frac}`;
+}
+
 /** Integer paise -> exact "123.45" (no grouping). Negative values keep their sign. */
 export function paiseToAmountString(paise: number): string {
   const neg = paise < 0;

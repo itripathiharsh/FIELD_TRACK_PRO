@@ -1,6 +1,7 @@
 import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { AttentionProvider } from './context/AttentionContext';
 import { AccountantScope, AdminRoute, AuthLoadingFallback, FinanceRoute, ProtectedRoute, StrictAdminRoute } from './components/auth/RouteGuards';
 import { ReconnectingScreen } from './components/auth/ReconnectingScreen';
 import { useAuth } from './context/AuthContext';
@@ -143,7 +144,9 @@ export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <AppContent />
+        <AttentionProvider>
+          <AppContent />
+        </AttentionProvider>
       </AuthProvider>
     </BrowserRouter>
   );

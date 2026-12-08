@@ -1576,7 +1576,7 @@ export class ApiClient {
     return this.request(`/api/v1/targets/summary?${p.toString()}`);
   }
 
-  /** 3.5: monthly / weekly goals per FOS (with achievement, plan and gap). */
+  /** 3.5: monthly goals per FOS (with achievement, plan and gap). Targets are monthly only. */
   async getGoals(month: string, employeeId?: string): Promise<import('../types').GoalList> {
     const p = new URLSearchParams({ month });
     if (employeeId) p.set('employee_id', employeeId);

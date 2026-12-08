@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronRight, Eye, EyeOff, LucideIcon, RotateCcw, S
 import type { DashRole, DashboardLayout, LayoutItem } from './registry';
 import { move, widget } from './registry';
 import type { Tone } from './tallyState';
+import type { AttentionItem } from '../../context/AttentionContext';
 
 const TONE: Record<string, string> = {
   primary: 'bg-primary/10 text-primary',
@@ -59,31 +60,37 @@ const ATTN: Record<Tone, string> = {
 };
 const DOT: Record<Tone, string> = { ok: 'bg-emerald-500', warn: 'bg-amber-500', bad: 'bg-rose-500', none: 'bg-slate-400' };
 
-export interface AttentionItem {
-  id: string; tone: Tone; title: string; detail?: React.ReactNode; action?: { label: string; onClick: () => void; ariaLabel?: string }; extra?: React.ReactNode;
-}
-
-/** Always-visible strip of things that need a decision (cannot be hidden by customising). */
-export const AttentionStrip: React.FC<{ items: AttentionItem[] }> = ({ items }) => {
+/**
+ * "Needs attention" items, shown in the notifications bell (header) - not on the dashboard itself.
+ * Each item has its button (onAction) and, when dismissible, "Remind me later" (onDismiss).
+ */
+export const AttentionList: React.FC<{
+  items: AttentionItem[]; onAction: (i: AttentionItem) => void; onDismiss: (i: AttentionItem) => void;
+}> = ({ items, onAction, onDismiss }) => {
   if (!items.length) return null;
   return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2" data-testid="attention-strip" aria-label="Needs attention">
+    <div className="space-y-2 p-3" data-testid="attention-strip" aria-label="Needs attention">
       {items.map((i) => (
-        <div key={i.id} data-testid={`attention-${i.id}`} className={`flex flex-col items-start justify-between gap-2 rounded-xl border px-4 py-3 sm:flex-row sm:gap-3 ${ATTN[i.tone]}`}>
-          <div className="flex min-w-0 items-start gap-2.5">
+        <div key={i.id} data-testid={`attention-${i.id}`} className={`rounded-xl border px-3 py-2.5 ${ATTN[i.tone]}`}>
+          <div className="flex min-w-0 items-start gap-2">
             <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[i.tone]} ${i.tone === 'ok' ? '' : 'animate-pulse'}`} />
-            <div className="min-w-0">
-              <div className="text-sm font-semibold">{i.title}</div>
-              {i.detail && <div className="mt-0.5 text-xs opacity-80">{i.detail}</div>}
-              {i.extra}
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-semibold">{i.title}</div>
+              {i.detail && <div className="mt-0.5 text-[11px] opacity-80">{i.detail}</div>}
+              <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                {i.action && (
+                  <button type="button" onClick={() => onAction(i)} aria-label={i.action.ariaLabel}
+                          className="inline-flex items-center gap-1 rounded-lg border border-current/20 bg-white/60 px-2 py-0.5 text-[11px] font-semibold hover:bg-white">
+                    {i.action.label} <ChevronRight className="h-3 w-3" />
+                  </button>
+                )}
+                {i.dismissible && (
+                  <button type="button" onClick={() => onDismiss(i)} aria-label={`Remind me later: ${i.title}`}
+                          className="text-[11px] underline opacity-70 hover:opacity-100">Remind me later</button>
+                )}
+              </div>
             </div>
           </div>
-          {i.action && (
-            <button type="button" onClick={i.action.onClick} aria-label={i.action.ariaLabel}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-current/20 bg-white/60 px-2.5 py-1 text-xs font-semibold hover:bg-white">
-              {i.action.label} <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          )}
         </div>
       ))}
     </div>

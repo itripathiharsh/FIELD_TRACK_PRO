@@ -14,7 +14,7 @@ import { PaymentMethodBadge } from '../components/ui/PaymentMethodBadge';
 import { DataTable, Column } from '../components/ui/DataTable';
 import { apiClient } from '../api/client';
 import { Payment, PaymentStatus, BrandAllocationInput, TallyStatus } from '../types';
-import { formatMoney as formatCurrency, parseAmountToPaise, paiseToAmountString, clampAmountInput, normalizeAmountString } from '../utils/money';
+import { formatMoney as formatCurrency, parseAmountToPaise, paiseToAmountString, clampAmountInput, groupIndianInput, normalizeAmountString } from '../utils/money';
 
 /**
  * Admin/accountant payment review queue with Brand-Wise Allocation breakdown & adjustment.
@@ -509,7 +509,7 @@ export const PaymentReviewPage: React.FC = () => {
                           <Input
                             type="text"
                             inputMode="decimal"
-                            value={alloc.amount}
+                            value={groupIndianInput(alloc.amount)}
                             onChange={(e) => {
                               const newAllocs = [...editAllocations];
                               newAllocs[idx] = { ...newAllocs[idx], amount: clampAmountInput(e.target.value) };

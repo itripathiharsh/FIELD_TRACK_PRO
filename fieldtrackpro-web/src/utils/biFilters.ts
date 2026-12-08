@@ -18,6 +18,13 @@ export interface BrandFilterOption {
 
 export const UNATTRIBUTED_BRAND = 'Unattributed';
 
+/**
+ * Release 3.5: the client works only with the active brands (USHA, Zebronics, VU, Singer, RR). Discontinued brands
+ * are shown nowhere - no "include discontinued brands" switch, no "hidden: Oppo" notes. Build with
+ * VITE_SHOW_DISCONTINUED_BRANDS=true to bring the history view back (the backend needs SHOW_DISCONTINUED_BRANDS too).
+ */
+export const SHOW_DISCONTINUED_BRANDS = import.meta.env.VITE_SHOW_DISCONTINUED_BRANDS === 'true';
+
 /** Shape check for /brands/filter-options (an older backend answers that path differently). */
 export function isBrandOptionList(v: unknown): v is BrandFilterOption[] {
   return Array.isArray(v) && v.every((b) => b && typeof b.name === 'string' && typeof b.records === 'number');
@@ -110,7 +117,8 @@ export function biFiltersFromSearch(sp: URLSearchParams): BiFilterValues {
  * The backend applies the same rule to every card, table and export (services/brand_scope.py).
  */
 export const BRAND_SCOPE_QUERY_KEY = 'brands';
-export const includeInactiveFromSearch = (sp: URLSearchParams): boolean => sp.get(BRAND_SCOPE_QUERY_KEY) === 'all';
+export const includeInactiveFromSearch = (sp: URLSearchParams): boolean =>
+  SHOW_DISCONTINUED_BRANDS && sp.get(BRAND_SCOPE_QUERY_KEY) === 'all';
 export function writeBrandScopeToSearch(sp: URLSearchParams, includeInactive: boolean): URLSearchParams {
   const next = new URLSearchParams(sp);
   if (includeInactive) next.set(BRAND_SCOPE_QUERY_KEY, 'all');
@@ -118,6 +126,7 @@ export function writeBrandScopeToSearch(sp: URLSearchParams, includeInactive: bo
   return next;
 }
 export function brandScopeNote(includeInactive: boolean, hidden: string[] | undefined): string {
+  if (!SHOW_DISCONTINUED_BRANDS) return '';
   if (includeInactive) return 'History view: discontinued brands are included in every figure.';
   const list = (hidden || []).filter(Boolean);
   return list.length

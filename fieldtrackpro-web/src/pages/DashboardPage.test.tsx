@@ -1,7 +1,8 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { DashboardPage } from './DashboardPage';
+import { NotificationBell } from '../components/layout/NotificationBell';
 import {
   ADMIN_USER,
   CUSTOMER,
@@ -275,13 +276,16 @@ describe('DashboardPage - Tally collection split', () => {
       '/api/v1/dashboard/preferences': ALL_CARDS,
     });
 
-    renderWithProviders(<DashboardPage />);
+    renderWithProviders(<><NotificationBell /><DashboardPage /></>);
     const split = await screen.findByTestId('collection-tally-split');
     expect(split).toHaveTextContent('Posted in Tally');
     expect(split).toHaveTextContent('₹500');
     expect(split).toHaveTextContent('Verified, awaiting Tally');
     expect(split).toHaveTextContent('₹200');
-    expect(screen.getByRole('button', { name: /verified collections awaiting tally/i })).toBeInTheDocument();
+    // the "not yet in Tally" alert is in the notifications bell, not on the dashboard
+    expect(screen.queryByRole('button', { name: /verified collections awaiting tally/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+    expect(await screen.findByRole('button', { name: /verified collections awaiting tally/i })).toBeInTheDocument();
   });
 });
 

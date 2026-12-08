@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applicableFilters, buildReportRequest, describeAppliedFilters, emptyReportFilters } from './reportFilters';
-import { brandOptions, brandScopeNote, includeInactiveFromSearch, writeBrandScopeToSearch } from './biFilters';
+import { SHOW_DISCONTINUED_BRANDS, brandOptions, brandScopeNote, includeInactiveFromSearch, writeBrandScopeToSearch } from './biFilters';
 
 const lookups = { zones: [], areas: [], employees: [] };
 
@@ -25,10 +25,12 @@ describe('3.5 brand scope (shared by Dashboard and Reports)', () => {
   it('URL round trip and plain-language note', () => {
     const sp = writeBrandScopeToSearch(new URLSearchParams('tab=outstanding'), true);
     expect(sp.toString()).toBe('tab=outstanding&brands=all');
-    expect(includeInactiveFromSearch(sp)).toBe(true);
+    // Release 3.5 default: discontinued brands are shown nowhere - ?brands=all is ignored and no note names them.
+    expect(SHOW_DISCONTINUED_BRANDS).toBe(false);
+    expect(includeInactiveFromSearch(sp)).toBe(false);
     expect(includeInactiveFromSearch(writeBrandScopeToSearch(sp, false))).toBe(false);
-    expect(brandScopeNote(false, ['Oppo', 'Philips'])).toMatch(/hidden.*Oppo, Philips/);
-    expect(brandScopeNote(true, ['Oppo'])).toMatch(/included/);
+    expect(brandScopeNote(false, ['Oppo', 'Philips'])).toBe('');
+    expect(brandScopeNote(true, ['Oppo'])).toBe('');
   });
 
   it('discontinued brands are labelled in the brand filter', () => {

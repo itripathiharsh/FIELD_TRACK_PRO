@@ -5,7 +5,7 @@ import type { PlanAmounts, PlanFlag, PlanFos, PlanLevel, PlanTeam, TargetPlan } 
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { ErrorBanner } from '../ui/ErrorBanner';
-import { formatMoney } from '../../utils/money';
+import { formatMoney, groupIndianInput } from '../../utils/money';
 
 const CELL = 'h-8 w-28 rounded border border-outline-variant bg-surface px-1.5 text-right text-xs';
 const F = ['sales_target', 'current_collection_target', 'old_outstanding_collection_target'] as const;
@@ -341,7 +341,7 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
               {F.map((k) => (
                 <td key={k} className="px-2 py-1.5 text-right">
                   {live.derived ? formatMoney(live.assigned[k]) : canEdit ? (
-                    <input aria-label={`Company ${LABEL[k]} target`} className={CELL} inputMode="decimal" value={company[k]}
+                    <input aria-label={`Company ${LABEL[k]} target`} className={CELL} inputMode="decimal" value={groupIndianInput(company[k])}
                            onChange={(e) => setCompany({ ...company, [k]: clean(e.target.value) })} />
                   ) : formatMoney(c[k])}
                 </td>
@@ -369,7 +369,7 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
                             <label key={k} className="text-[11px] text-on-surface-variant">
                               {LABEL[k]}{' '}
                               {canAssign ? (
-                                <input aria-label={`${t.team_leader_name} ${LABEL[k]} target`} className={CELL} inputMode="decimal" value={v[k]}
+                                <input aria-label={`${t.team_leader_name} ${LABEL[k]} target`} className={CELL} inputMode="decimal" value={groupIndianInput(v[k])}
                                        onChange={(e) => setTls({ ...tls, [t.team_leader_id]: { ...v, [k]: clean(e.target.value) } })} />
                               ) : <b>{formatMoney(t[k])}</b>}
                               <span className="ml-1">· to FOS {formatMoney(t.allocated?.[k])} · left {formatMoney(Math.max(n(v[k]) - n(t.allocated?.[k]), 0))}</span>
@@ -394,7 +394,7 @@ export function PlanningHierarchy({ month, refreshKey = 0, onLoaded, onSaved }: 
                       {F.map((k) => (
                         <td key={k} className="px-2 py-1.5 text-right">
                           {canAssign ? (
-                            <input aria-label={`${t.team_leader_name} ${LABEL[k]} target`} className={CELL} inputMode="decimal" value={v[k]}
+                            <input aria-label={`${t.team_leader_name} ${LABEL[k]} target`} className={CELL} inputMode="decimal" value={groupIndianInput(v[k])}
                                    onChange={(e) => setTls({ ...tls, [t.team_leader_id]: { ...v, [k]: clean(e.target.value) } })} />
                           ) : formatMoney(t[k])}
                         </td>

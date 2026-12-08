@@ -2107,11 +2107,43 @@ export interface LinkEventRead {
   created_at: string;
 }
 
+export type UnattributedReasonCode =
+  | 'RULE_NOT_APPLIED'
+  | 'GENERAL_SALES_LEDGER'
+  | 'TWO_BRANDS_ON_SALE'
+  | 'NO_SALES_LINE'
+  | 'AWAITING_SALES_LINE'
+  | 'AWAITING_HISTORY'
+  | 'RECEIPT_NO_BRANDED_INVOICE';
+
+export interface UnattributedReason {
+  code: UnattributedReasonCode;
+  label: string;
+  detail: string;
+  count: number;
+  amount: string;
+}
+
+/** Release 3.5: a Tally ledger whose invoices / receipts still carry no brand after every rule, with why. */
+export interface UnattributedSalesItem extends LedgerQueueItem {
+  invoices: number;
+  amount: string;
+  receipts: number;
+  receipt_amount: string;
+  first_date: string | null;
+  last_date: string | null;
+  ledger_reason: string;
+  reasons: UnattributedReason[];
+  sales_ledgers: string[];
+  action: 'SET_BRAND' | 'WAIT' | 'REATTRIBUTE';
+}
+
 export interface OutletMappingQueues {
   new_unreviewed: LedgerQueueItem[];
   missing_brand: LedgerQueueItem[];
   missing_code: OutletCodeQueueItem[];
   linked_outlets: number;
+  unattributed_sales?: UnattributedSalesItem[];
 }
 
 export interface ImportPreviewLink {
@@ -2416,7 +2448,7 @@ export interface TargetInput {
   sales_target: string; current_collection_target: string; old_outstanding_collection_target: string; notes?: string | null;
 }
 
-// ---- Release 3.5: monthly / weekly goals ----
+// ---- Release 3.5: monthly goals (targets are monthly only) ----
 export interface GoalBlock {
   set: boolean; sales_goal: string; current_collection_goal: string; old_outstanding_collection_goal: string;
   collection_goal: string; sales_achieved: string; sales_remaining: string; sales_pct: number | null;
@@ -2425,7 +2457,6 @@ export interface GoalBlock {
 }
 export interface GoalRow {
   employee_id: string; employee_name?: string | null; can_edit: boolean; month: GoalBlock;
-  weeks: Array<GoalBlock & { week: number; start: string; end: string }>;
   planned: { sales: string; current_collection: string; old_outstanding_collection: string; collection: string; sales_gap: string; collection_gap: string };
   outlets_counted: number; shared_outlets_not_counted: number;
 }
@@ -2434,11 +2465,11 @@ export interface GoalTotals {
   collection_goal: string; collection_achieved: string; collection_pct: number | null; collection_remaining: string;
 }
 export interface GoalList {
-  period: string; locked: boolean; viewer: string; weeks: Array<{ week: number; start: string; end: string }>;
+  period: string; locked: boolean; viewer: string;
   rows: GoalRow[]; totals: GoalTotals; rules: string;
 }
 export interface GoalInput {
-  month: string; employee_id: string; week: number; sales_goal: string; current_collection_goal: string;
+  month: string; employee_id: string; sales_goal: string; current_collection_goal: string;
   old_outstanding_collection_goal: string; notes?: string | null;
 }
 

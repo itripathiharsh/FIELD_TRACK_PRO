@@ -4,6 +4,7 @@ import { ArrowDownRight, ArrowUpRight, BarChart3, Building2, IndianRupee, Layout
 import { apiClient } from '../api/client';
 import type { AnalyticsData, AnalyticsFosData, Territory } from '../types';
 import type { BrandFilterOption } from '../utils/biFilters';
+import { SHOW_DISCONTINUED_BRANDS } from '../utils/biFilters';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ErrorBanner } from '../components/ui/ErrorBanner';
 import { DataTable, Donut, GroupedBars, HBars, Legend, LineChart, LineCompare, Sparkline } from '../components/analytics/Charts';
@@ -130,7 +131,7 @@ export const AnalyticsPage: React.FC = () => {
   const months = useMemo(() => (params.get('months') || lastMonths(6).join(',')).split(',').filter(Boolean).sort(), [params]);
   const brand = params.get('brand') || '';
   const zone = params.get('zone') || '';
-  const history = params.get('history') === '1';
+  const history = SHOW_DISCONTINUED_BRANDS && params.get('history') === '1';
   const latest = months[months.length - 1];
   const teamMonth = params.get('team_month') || latest;
   const fosId = params.get('fos') || '';
@@ -307,10 +308,12 @@ export const AnalyticsPage: React.FC = () => {
               </select>
             </div>
           )}
-          <label className="flex items-center gap-2 pb-2 text-xs text-on-surface-variant">
-            <input type="checkbox" checked={history} onChange={(e) => setParam('history', e.target.checked ? '1' : '')} />
-            Include discontinued brands
-          </label>
+          {SHOW_DISCONTINUED_BRANDS && (
+            <label className="flex items-center gap-2 pb-2 text-xs text-on-surface-variant">
+              <input type="checkbox" checked={history} onChange={(e) => setParam('history', e.target.checked ? '1' : '')} />
+              Include discontinued brands
+            </label>
+          )}
           {showMonths && (
             <div className="ml-auto flex gap-1.5 pb-1">
               {[3, 6, 12].map((k) => (

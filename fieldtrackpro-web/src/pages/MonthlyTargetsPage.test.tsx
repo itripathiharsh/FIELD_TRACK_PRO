@@ -36,10 +36,8 @@ const GB = (set: boolean, sales: string) => ({
 });
 const GOALS = (canEdit: boolean) => ({
   period: '2026-11', locked: false, viewer: canEdit ? 'ADMIN' : 'FOS',
-  weeks: [{ week: 1, start: '2026-11-01', end: '2026-11-07' }],
   rows: [{
     employee_id: FOS, employee_name: 'Rahul Sharma', can_edit: canEdit, month: GB(true, '800000.00'),
-    weeks: [{ week: 1, start: '2026-11-01', end: '2026-11-07', ...GB(false, '0.00') }],
     planned: { sales: '500000.00', current_collection: '500000.00', old_outstanding_collection: '200000.00',
                collection: '700000.00', sales_gap: '300000.00', collection_gap: '0.00' },
     outlets_counted: 12, shared_outlets_not_counted: 1,
@@ -94,7 +92,7 @@ describe('MonthlyTargetsPage (3.5)', () => {
     await waitFor(() => expect(within(grid).getByText('Party A')).toBeInTheDocument());
     expect(within(grid).getByText(/receipts without bill reference/i)).toBeInTheDocument();
     const sales = within(grid).getByLabelText('sales_target Party A') as HTMLInputElement;
-    expect(sales.value).toBe('500000');
+    expect(sales.value).toBe('5,00,000')   // typed amounts show Indian commas;
     fireEvent.change(sales, { target: { value: '550000' } });
     // live: Rahul's 25,00,000 target minus the 5,50,000 typed
     await waitFor(() => expect(screen.getByTestId('outlet-still-to-plan').textContent).toMatch(/Still to plan ₹19,50,000/));
@@ -108,8 +106,8 @@ describe('MonthlyTargetsPage (3.5)', () => {
     expect(screen.getByTestId('target-chart-sales')).toBeInTheDocument();
     // admin edits the FOS's month goal; one save request for the changed goal only
     const goalsPanel = screen.getByTestId('goals-panel');
-    const g = within(goalsPanel).getByLabelText(/sales_goal week 0/) as HTMLInputElement;
-    expect(g.value).toBe('800000');
+    const g = within(goalsPanel).getByLabelText(/sales_goal Rahul/) as HTMLInputElement;
+    expect(g.value).toBe('8,00,000');
     fireEvent.change(g, { target: { value: '900000' } });
     fireEvent.click(within(goalsPanel).getByRole('button', { name: /save targets/i }));
     await waitFor(() => expect(spy.mock.calls.some(([u, init]) => String(u).endsWith('/targets/goals') &&
@@ -146,7 +144,7 @@ describe('MonthlyTargetsPage (3.5)', () => {
       String((init as RequestInit)?.body).includes('"sales_target":"20000000"'))).toBe(true);
   });
 
-  it('admin / Team Leader choose the period (month or a week) and set it for every officer from the team table', async () => {
+  it('admin / Team Leader set the monthly target for every officer from the team table (no weekly targets)', async () => {
     signIn(ADMIN_USER);
     const spy = mockApi({
       ...baseRoutes(ADMIN_USER),
@@ -163,18 +161,17 @@ describe('MonthlyTargetsPage (3.5)', () => {
 
     await waitFor(() => expect(within(team).getByText('Rahul Sharma')).toBeInTheDocument());
     // Whole month: typing a goal updates %, the total row and the unsaved marker at once (before saving).
-    const monthInput = within(team).getByLabelText(/sales_goal week 0/) as HTMLInputElement;
+    expect(screen.queryByLabelText('Goal period')).not.toBeInTheDocument();          // monthly only: no week picker
+    const monthInput = within(team).getByLabelText(/sales_goal Rahul/) as HTMLInputElement;
     fireEvent.change(monthInput, { target: { value: '1600000' } });
     expect(team.querySelector('tfoot')?.textContent).toMatch(/16,00,000/);
     expect(within(team).getByText('Rahul Sharma').parentElement?.textContent).toMatch(/25\.0%/);   // 4,00,000 of 16,00,000
     expect(screen.getByTestId('goals-unsaved').textContent).toMatch(/1 unsaved change/);
-    fireEvent.change(screen.getByLabelText('Goal period'), { target: { value: '1' } });
-    const wk = within(team).getByLabelText(/sales_goal week 1/) as HTMLInputElement;
-    fireEvent.change(wk, { target: { value: '250000' } });
     fireEvent.click(within(screen.getByTestId('goals-panel')).getByRole('button', { name: /save targets/i }));
     await waitFor(() => expect(spy.mock.calls.some(([u, init]) => String(u).endsWith('/targets/goals') &&
-      String((init as RequestInit)?.body).includes('"week":1') &&
-      String((init as RequestInit)?.body).includes('"sales_goal":"250000"'))).toBe(true));
+      String((init as RequestInit)?.body).includes('"sales_goal":"1600000"'))).toBe(true));
+    expect(spy.mock.calls.some(([u, init]) => String(u).endsWith('/targets/goals') &&
+      String((init as RequestInit)?.body).includes('"week"'))).toBe(false);
   });
 
   it('a FOS splits his own target across his outlets; still to plan updates live and reaches zero', async () => {
@@ -232,7 +229,7 @@ describe('MonthlyTargetsPage (3.5)', () => {
     const team = await screen.findByTestId('goal-team-table');
 
     await waitFor(() => expect(within(team).getByTestId('goals-cap-left').textContent).toMatch(/₹92,00,000/));   // 1 Cr - 8 L typed
-    fireEvent.change(within(team).getByLabelText(/sales_goal week 0/), { target: { value: '10000001' } });
+    fireEvent.change(within(team).getByLabelText(/sales_goal Rahul/), { target: { value: '10000001' } });
     expect(within(team).getByTestId('goals-cap-left').textContent).toMatch(/over by ₹1/);
     expect(within(screen.getByTestId('goals-panel')).getByRole('button', { name: /save targets/i })).toBeDisabled();
   });

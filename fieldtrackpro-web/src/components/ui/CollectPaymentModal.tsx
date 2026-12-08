@@ -13,6 +13,7 @@ import { PaymentMethod, Invoice, BrandSummary, Brand } from '../../types';
 import {
   clampAmountInput,
   formatMoney as formatCurrency,
+  groupIndianInput,
   paiseToAmountString,
   parseAmountToPaise,
 } from '../../utils/money';
@@ -318,7 +319,7 @@ export const CollectPaymentModal: React.FC<CollectPaymentModalProps> = ({
                     type="text"
                     inputMode="decimal"
                     placeholder="₹ 0.00"
-                    value={brandAmounts[b.brand] || ''}
+                    value={groupIndianInput(brandAmounts[b.brand] || '')}
                     onChange={(e) => handleBrandAmountChange(b.brand, e.target.value)}
                   />
                 </div>

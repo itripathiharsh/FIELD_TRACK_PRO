@@ -12,7 +12,7 @@ import { ErrorBanner } from '../components/ui/ErrorBanner';
 import { TargetOverview } from '../components/targets/TargetOverview';
 import { GoalsPanel } from '../components/targets/GoalsPanel';
 import { PlanningHierarchy } from '../components/targets/PlanningHierarchy';
-import { formatMoney } from '../utils/money';
+import { formatMoney, groupIndianInput } from '../utils/money';
 import { istToday } from '../utils/ist';
 
 const CONTROL =
@@ -345,7 +345,7 @@ export const MonthlyTargetsPage: React.FC = () => {
                       {(['sales_target', 'current_collection_target', 'old_outstanding_collection_target'] as const).map((k) => (
                         <td key={k} className="px-2 py-1.5 text-right">
                           {canEdit ? (
-                            <input aria-label={`${k} ${d.outlet_name}`} className={CELL} inputMode="decimal" value={d[k]}
+                            <input aria-label={`${k} ${d.outlet_name}`} className={CELL} inputMode="decimal" value={groupIndianInput(d[k])}
                                    onChange={(e) => edit(d, k, e.target.value)} />
                           ) : formatMoney(d[k])}
                         </td>

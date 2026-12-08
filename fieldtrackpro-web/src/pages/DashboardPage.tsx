@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Users, Building2, CalendarCheck, ShieldCheck, AlertOctagon, ArrowUpRight, Plus, RefreshCw, TrendingUp, IndianRupee,
   AlertTriangle, FileSpreadsheet, Download, Filter, CheckCircle2, Check, X, Eye, Calendar, Lock, Settings2,
@@ -36,8 +36,9 @@ import { formatIstDate, formatIstDateTime, istToday } from '../utils/ist';
 import { MultiSelectFilter } from '../components/filters/MultiSelectFilter';
 import { BrandScopeToggle } from '../components/filters/BrandScopeToggle';
 import { TargetOverview } from '../components/targets/TargetOverview';
-import { AttentionStrip, CustomisePanel, DashSection, KpiTile } from '../components/dashboard/parts';
-import type { AttentionItem } from '../components/dashboard/parts';
+import { CustomisePanel, DashSection, KpiTile } from '../components/dashboard/parts';
+import { useAttention } from '../context/AttentionContext';
+import type { AttentionItem } from '../context/AttentionContext';
 import type { DashRole } from '../components/dashboard/registry';
 import { useDashboardLayout } from '../components/dashboard/useDashboardLayout';
 import { tallyState } from '../components/dashboard/tallyState';
@@ -69,6 +70,8 @@ const SELECT =
  */
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { publish: publishAttention } = useAttention();
   const { user, isLoading: isAuthLoading } = useAuth();
   const isAdmin = isAdminRole(user);
 
@@ -204,7 +207,6 @@ export const DashboardPage: React.FC = () => {
     () => monthlyPeriods.find((p) => p.status === 'OPEN'),
     [monthlyPeriods]
   );
-  const [isMonthAlertDismissed, setIsMonthAlertDismissed] = useState<boolean>(false);
   const [reviewPeriod, setReviewPeriod] = useState<MonthlyReportingPeriod | null>(null);
   const [reviewSummary, setReviewSummary] = useState<MonthlyPeriodReviewSummary | null>(null);
   const [isReviewLoading, setIsReviewLoading] = useState<boolean>(false);
@@ -581,23 +583,20 @@ export const DashboardPage: React.FC = () => {
   // ------------------------------------------------------------------ needs attention (always shown)
   const tally = tallyState(tallyStatus);
   const attention: AttentionItem[] = [];
-  if (isAdmin && pendingClosePeriod && !isMonthAlertDismissed) {
+  if (isAdmin && pendingClosePeriod) {
     attention.push({
-      id: 'month-close', tone: 'warn', title: `Monthly close: ${pendingClosePeriod.period_name} is ready to review and lock`,
+      id: `month-close-${pendingClosePeriod.id}`, tone: 'warn', title: `Monthly close: ${pendingClosePeriod.period_name} is ready to review and lock`,
       detail: currentOpenPeriod ? `${currentOpenPeriod.period_name} is now the open month.` : 'A new accounting month is open.',
-      action: { label: `Review ${pendingClosePeriod.period_name}`, onClick: () => handleOpenPeriodReview(pendingClosePeriod) },
-      extra: (
-        <button type="button" onClick={() => setIsMonthAlertDismissed(true)} aria-label="Dismiss monthly close alert"
-                className="mt-1 text-[11px] underline opacity-70 hover:opacity-100">Remind me later</button>
-      ),
+      action: { label: `Review ${pendingClosePeriod.period_name}`, to: '/', state: { reviewPeriodId: pendingClosePeriod.id } },
+      dismissible: true,
     });
   }
   // Shown once the status has loaded; 'unknown' only when loading it actually failed (never while it is loading).
   if (tallyStatus || (isAdmin && !isLoading)) {
     attention.push({
       id: 'tally', tone: tally.tone, title: tally.title,
-      detail: <>{tally.detail}{tallyStatus?.tally_company_name ? <> · Company: <b>{tallyStatus.tally_company_name}</b></> : null}</>,
-      action: isAdmin ? { label: 'Details', onClick: () => navigate('/system-health') } : undefined,
+      detail: `${tally.detail}${tallyStatus?.tally_company_name ? ` · Company: ${tallyStatus.tally_company_name}` : ''}`,
+      action: isAdmin ? { label: 'Details', to: '/system-health' } : undefined,
     });
   }
   // Other open system alerts (the agent-heartbeat alert is exactly what the Tally card above already says).
@@ -608,7 +607,7 @@ export const DashboardPage: React.FC = () => {
       id: 'system', tone: urgent ? 'bad' : 'warn',
       title: `System health: ${urgent ? `${urgent} urgent` : ''}${urgent && otherAlerts.length > urgent ? ', ' : ''}${otherAlerts.length > urgent ? `${otherAlerts.length - urgent} warning${otherAlerts.length - urgent === 1 ? '' : 's'}` : ''}`,
       detail: otherAlerts.slice(0, 3).map((a) => a.title).join(' · ') + (otherAlerts.length > 3 ? ` · and ${otherAlerts.length - 3} more` : ''),
-      action: { label: 'System Health', onClick: () => navigate('/system-health') },
+      action: { label: 'System Health', to: '/system-health' },
     });
   }
   if (isAdmin && dashboardBI && Number(dashboardBI.kpis.total_collection_verified_awaiting_tally ?? 0) > 0) {
@@ -616,7 +615,7 @@ export const DashboardPage: React.FC = () => {
       id: 'awaiting-tally', tone: 'warn',
       title: `${formatCurrency(dashboardBI.kpis.total_collection_verified_awaiting_tally)} of verified collections not yet in Tally`,
       detail: 'Outstanding goes down only once these receipts are posted in Tally.',
-      action: { label: 'See these collections', ariaLabel: 'See the verified collections awaiting Tally', onClick: () => navigate('/payments?tally=AWAITING_TALLY') },
+      action: { label: 'See these collections', ariaLabel: 'See the verified collections awaiting Tally', to: '/payments?tally=AWAITING_TALLY' },
     });
   }
   if (isAdmin && fieldOverview) {
@@ -625,7 +624,7 @@ export const DashboardPage: React.FC = () => {
       attention.push({
         id: 'approvals', tone: 'warn', title: `${n} item${n === 1 ? '' : 's'} waiting for your approval`,
         detail: `${fieldOverview.pending_payments_count} payment${fieldOverview.pending_payments_count === 1 ? '' : 's'} · ${fieldOverview.recent_prospects_count} new outlet${fieldOverview.recent_prospects_count === 1 ? '' : 's'} · ${fieldOverview.pending_location_proposals_count} location update${fieldOverview.pending_location_proposals_count === 1 ? '' : 's'}`,
-        action: { label: 'Review', onClick: () => navigate(fieldOverview.pending_payments_count ? '/payments' : '/customers/outlet-verification') },
+        action: { label: 'Review', to: fieldOverview.pending_payments_count ? '/payments' : '/customers/outlet-verification' },
       });
     }
   }
@@ -633,16 +632,35 @@ export const DashboardPage: React.FC = () => {
     attention.push({
       id: 'missed', tone: 'bad', title: `${employeeAnalytics.missed} planned visit${employeeAnalytics.missed > 1 ? 's' : ''} missed`,
       detail: 'Review and reschedule them in Visit Planning.',
-      action: { label: 'Review missed visits', onClick: () => navigate('/visit-planning') },
+      action: { label: 'Review missed visits', to: '/visit-planning' },
     });
   }
   if (!isAdmin && totalVisits === 0 && !isLoading) {
     attention.push({
       id: 'no-visits', tone: 'none', title: 'No visits planned for today',
       detail: 'That is fine - you can plan your outlet visits in Visit Planning.',
-      action: { label: 'Open Visit Planning', onClick: () => navigate('/visit-planning') },
+      action: { label: 'Open Visit Planning', to: '/visit-planning' },
     });
   }
+  // Shown in the notifications bell (header), not on the dashboard. Published only when something changed.
+  const attentionKey = attention
+    .map((a) => [a.id, a.tone, a.title, a.detail ?? '', a.action?.to ?? ''].join('|'))
+    .join('\n');
+  const attentionRef = useRef(attention);
+  attentionRef.current = attention;
+  useEffect(() => {
+    publishAttention(attentionRef.current);
+  }, [attentionKey, publishAttention]);
+  // "Review <month>" from the bell lands here with the period to open.
+  const reviewPeriodId = (location.state as { reviewPeriodId?: string } | null)?.reviewPeriodId;
+  useEffect(() => {
+    if (!reviewPeriodId) return;
+    const period = monthlyPeriods.find((p) => p.id === reviewPeriodId);
+    if (!period) return;
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    void handleOpenPeriodReview(period);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewPeriodId, monthlyPeriods]);
 
   // ------------------------------------------------------------------ KPI cards
   const periodLabel = selectedMonth === 'ALL' ? 'all time' : 'selected period';
@@ -1002,8 +1020,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* Needs attention: always visible, not part of the customisable layout */}
-      <AttentionStrip items={attention} />
+      {/* "Needs attention" items are shown in the notifications bell (header), not here. */}
 
       {dash.editing && role && dash.draft && (
         <CustomisePanel role={role} draft={dash.draft} onChange={dash.setDraft} onSave={() => void dash.save()} onCancel={dash.cancel}

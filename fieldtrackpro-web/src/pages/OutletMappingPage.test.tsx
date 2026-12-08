@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { OutletMappingPage } from './OutletMappingPage';
-import type { ImportPreview, LedgerQueueItem, User } from '../types';
+import type { ImportPreview, LedgerQueueItem, UnattributedSalesItem, User } from '../types';
 import { ADMIN_USER, baseRoutes, CUSTOMER, json, mockApi, renderWithProviders, route, signIn } from '../test/utils';
 
 const SUPER: User = { ...ADMIN_USER, role: 'SUPER_ADMIN' };
@@ -137,5 +137,38 @@ describe('OutletMappingPage', () => {
     await userEvent.type(screen.getByLabelText('Brand for Advik Home (RR)'), 'RR');
     await userEvent.click(save);
     await waitFor(() => expect(brandBody).toEqual({ ledger_id: 'l2', brand: 'RR' }));
+  });
+
+  it('lists unattributed sales with why they have no brand, and saves a confirmed brand', async () => {
+    signIn(ADMIN_USER);
+    let brandBody: unknown = null;
+    const row: UnattributedSalesItem = {
+      ...ledger({ id: 'l7', name: 'Mobile Wala (EUPD0775)', parent_group: 'Sandeep Jha' }),
+      invoices: 3, amount: '3500.00', receipts: 1, receipt_amount: '700.00', first_date: '2025-07-01', last_date: '2026-07-05',
+      ledger_reason: 'Its Tally group "Sandeep Jha" does not name a brand, and no brand is set for the ledger.',
+      reasons: [
+        { code: 'GENERAL_SALES_LEDGER', label: 'Sales ledger names no brand', detail: 'Booked in Tally to "Sale", a sales ledger that does not name a brand.', count: 2, amount: '1500.00' },
+        { code: 'AWAITING_HISTORY', label: 'Older year - needs history upload', detail: 'FY 2025-26 invoice: its sales ledger has not been received from Tally.', count: 1, amount: '2000.00' },
+      ],
+      sales_ledgers: ['Sale'], action: 'SET_BRAND',
+    };
+    mockApi(routes(ADMIN_USER, {
+      '/api/v1/outlet-mapping/queues': { ...QUEUES, unattributed_sales: [row] },
+      '/api/v1/outlet-mapping/brand': route((_u, init) => {
+        brandBody = JSON.parse(String(init?.body));
+        return json({ id: 'e4', action: 'BRAND_OVERRIDE', ledger_id: 'l7', ledger_name: row.name, from_customer_id: null, to_customer_id: null, batch_id: null, actor: 'admin', note: null, created_at: '2026-12-06T10:00:00Z' });
+      }),
+    }));
+    renderWithProviders(<OutletMappingPage />);
+    await userEvent.click(await screen.findByRole('tab', { name: /Unattributed sales \(1\)/ }));
+    const tr = screen.getByTestId('unattributed-row');
+    expect(tr).toHaveTextContent('Sandeep Jha" does not name a brand');
+    expect(tr).toHaveTextContent('Sales ledger names no brand');
+    expect(tr).toHaveTextContent('Older year - needs history upload');
+    expect(tr).toHaveTextContent('Tally sales ledgers: Sale');
+    expect(screen.getByTestId('unattributed-action')).toHaveTextContent('Needs the brand from the client');
+    await userEvent.type(screen.getByLabelText('Brand for Mobile Wala (EUPD0775)'), 'VU');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(brandBody).toEqual({ ledger_id: 'l7', brand: 'VU' }));
   });
 });

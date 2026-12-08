@@ -644,7 +644,8 @@ describe('ReportsPage - filters reach the API (no silent no-ops)', () => {
         renderWithProviders(<ReportsPage />);
         await openTab('monthly');
         expect(await screen.findByText(/every accounting period with data is listed/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/include discontinued brands/i)).not.toBeChecked();
+        // 3.5: discontinued brands are shown nowhere, so there is no history switch either
+        expect(screen.queryByLabelText(/include discontinued brands/i)).not.toBeInTheDocument();
         expect(screen.queryByLabelText('Brand')).not.toBeInTheDocument();
         expect(calls['business-summary'] ?? []).toHaveLength(1); // only the first (default) tab loaded data
     });

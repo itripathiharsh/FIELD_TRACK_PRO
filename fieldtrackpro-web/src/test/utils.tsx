@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 
 import { AuthProvider } from '../context/AuthContext';
+import { AttentionProvider } from '../context/AttentionContext';
 import { Customer, Employee, Territory, User, Visit, VisitMedia } from '../types';
 import { apiClient } from '../api/client';
 
@@ -204,7 +205,7 @@ export function renderWithProviders(
 ) {
   return render(
     <MemoryRouter initialEntries={[route]}>
-      <AuthProvider>{ui}</AuthProvider>
+      <AuthProvider><AttentionProvider>{ui}</AttentionProvider></AuthProvider>
     </MemoryRouter>,
   );
 }

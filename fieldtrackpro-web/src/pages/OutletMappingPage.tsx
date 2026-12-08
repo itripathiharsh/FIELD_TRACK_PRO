@@ -18,14 +18,16 @@ import type {
   LinkEventRead,
   OutletCodeQueueItem,
   OutletMappingQueues,
+  UnattributedSalesItem,
 } from '../types';
 
-type Tab = 'import' | 'review' | 'linked' | 'brand' | 'code' | 'history';
+type Tab = 'import' | 'review' | 'linked' | 'brand' | 'unattributed' | 'code' | 'history';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'import', label: 'Import proposal' },
   { key: 'review', label: 'Review queue' },
   { key: 'linked', label: 'Linked outlets' },
   { key: 'brand', label: 'Missing brand' },
+  { key: 'unattributed', label: 'Unattributed sales' },
   { key: 'code', label: 'Missing outlet code' },
   { key: 'history', label: 'History' },
 ];
@@ -389,8 +391,9 @@ const BrandTab: React.FC<{ items: LedgerQueueItem[]; onChanged: () => void }> = 
     <div className="space-y-3">
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       <p className="text-xs text-on-surface-variant">
-        Tally gives no brand for these ledgers. Set the brand supplied by the client (recorded as a manual override; Tally
-        data is not changed). Never guess a brand.
+        Nothing in Tally says the brand of these ledgers: not the Tally group (e.g. &quot;Dharmendra (RR)&quot;), not a brand in
+        brackets in the ledger name (e.g. &quot;(RR)&quot;), and not the brand sales ledger of their invoices. Set the brand supplied
+        by the client (recorded as a manual override; Tally data is not changed). Never guess a brand.
       </p>
       <ListControls label="Search ledgers without a brand" query={query} onQuery={(v) => { setQuery(v); setPage(0); }}
         shown={filtered.length} total={items.length} page={current} pages={pages} onPage={setPage} />
@@ -434,6 +437,124 @@ const BrandTab: React.FC<{ items: LedgerQueueItem[]; onChanged: () => void }> = 
                     disabled={!!saved[l.id]}
                     onChange={(e) => setValues({ ...values, [l.id]: e.target.value })}
                   />
+                </td>
+                <td className="px-2 py-1.5">
+                  <Button
+                    variant="secondary"
+                    disabled={!!saved[l.id] || !(values[l.id] ?? '').trim()}
+                    onClick={async () => {
+                      setError(null);
+                      try {
+                        const v = (values[l.id] ?? '').trim();
+                        await apiClient.setLedgerBrand(l.id, v);
+                        setSaved((prev) => ({ ...prev, [l.id]: v }));
+                        onChanged();
+                      } catch (e) {
+                        setError(errMsg(e));
+                      }
+                    }}
+                  >
+                    Save
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+/** 3.5 Unattributed sales: Tally ledgers whose invoices / receipts still have no brand after every rule, and why. */
+const ACTION_TEXT: Record<UnattributedSalesItem['action'], string> = {
+  SET_BRAND: 'Needs the brand from the client: set it here, or ask the accountant to book these sales to the brand sales ledger in Tally.',
+  WAIT: 'No action yet: Tally still has to send the sales ledger of these invoices. Set a brand only if the client confirms it.',
+  REATTRIBUTE: 'A rule already gives the brand: run brand re-attribution (Settings > Brands) to apply it.',
+};
+
+const UnattributedTab: React.FC<{ items: UnattributedSalesItem[]; onChanged: () => void }> = ({ items, onChanged }) => {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  if (items.length === 0) return <p className="text-xs text-on-surface-variant">Every Tally invoice and receipt has a brand.</p>;
+  const q = query.trim().toLowerCase();
+  const filtered = items.filter((l) =>
+    matches(q, l.outlet_name, l.name, l.parent_group, l.gst_number, l.outlet_code, l.area_name, l.territory_name,
+      ...l.reasons.map((r) => r.label), ...l.sales_ledgers),
+  );
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const current = Math.min(page, pages - 1);
+  const rows = filtered.slice(current * PAGE_SIZE, current * PAGE_SIZE + PAGE_SIZE);
+  const total = (key: 'amount' | 'receipt_amount') => items.reduce((s, l) => s + Number(l[key] || 0), 0);
+  return (
+    <div className="space-y-3">
+      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+      <p className="text-xs text-on-surface-variant" data-testid="unattributed-summary">
+        These Tally ledgers still have sales with no brand after every rule. They show as "Unattributed" on the dashboards.
+        {' '}{items.reduce((s, l) => s + l.invoices, 0)} invoices ({formatMoney(total('amount'))}) and{' '}
+        {items.reduce((s, l) => s + l.receipts, 0)} receipts ({formatMoney(total('receipt_amount'))}). Each row says why.
+        Set a brand only when the client confirms it (saved as a manual override; Tally data is not changed). Never guess a brand.
+      </p>
+      <ListControls label="Search unattributed sales" query={query} onQuery={(v) => { setQuery(v); setPage(0); }}
+        shown={filtered.length} total={items.length} page={current} pages={pages} onPage={setPage} />
+      <div className="overflow-x-auto border rounded">
+        <table className="w-full text-xs" data-testid="unattributed-table">
+          <thead className="bg-surface-container-low text-left">
+            <tr>
+              <th className="px-2 py-1.5">Outlet / Tally ledger</th>
+              <th className="px-2 py-1.5">Without brand</th>
+              <th className="px-2 py-1.5 min-w-[22rem]">Why it is here</th>
+              <th className="px-2 py-1.5 w-56">Brand</th>
+              <th className="px-2 py-1.5 w-20" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((l) => (
+              <tr key={l.id} className="border-t align-top" data-testid="unattributed-row">
+                <td className="px-2 py-1.5">
+                  <div className="font-semibold">{l.outlet_name || l.name}</div>
+                  {l.outlet_name && l.outlet_name !== l.name && <div>{l.name}</div>}
+                  <div className="text-on-surface-variant">
+                    {[l.parent_group && `Group: ${l.parent_group}`, l.outlet_code && `Code ${l.outlet_code}`, place(null, l.area_name, l.territory_name)]
+                      .filter((x) => x && x !== '—').join(' · ')}
+                  </div>
+                </td>
+                <td className="px-2 py-1.5 whitespace-nowrap">
+                  {l.invoices > 0 && <div>{l.invoices} invoices · {formatMoney(l.amount)}</div>}
+                  {l.receipts > 0 && <div>{l.receipts} receipts · {formatMoney(l.receipt_amount)}</div>}
+                  {l.first_date && <div className="text-on-surface-variant">{l.first_date} to {l.last_date}</div>}
+                </td>
+                <td className="px-2 py-1.5">
+                  <div className="mb-1">{l.ledger_reason}</div>
+                  <ul className="space-y-1" data-testid="unattributed-reasons">
+                    {l.reasons.map((r) => (
+                      <li key={r.code}>
+                        <span className="font-semibold">{r.label}</span>
+                        <span className="text-on-surface-variant"> ({r.count} · {formatMoney(r.amount)})</span>
+                        <div className="text-on-surface-variant">{r.detail}</div>
+                      </li>
+                    ))}
+                  </ul>
+                  {l.sales_ledgers.length > 0 && (
+                    <div className="text-on-surface-variant mt-1">Tally sales ledgers: {l.sales_ledgers.join(', ')}</div>
+                  )}
+                  <div className={`mt-1 ${l.action === 'WAIT' ? 'text-on-surface-variant' : 'text-amber-700'}`} data-testid="unattributed-action">
+                    {ACTION_TEXT[l.action]}
+                  </div>
+                </td>
+                <td className="px-2 py-1.5">
+                  {saved[l.id] ? (
+                    <span className="text-emerald-700 font-semibold">Saved: {saved[l.id]}</span>
+                  ) : (
+                    <Input
+                      aria-label={`Brand for ${l.name}`}
+                      value={values[l.id] ?? ''}
+                      onChange={(e) => setValues({ ...values, [l.id]: e.target.value })}
+                    />
+                  )}
                 </td>
                 <td className="px-2 py-1.5">
                   <Button
@@ -634,6 +755,7 @@ export const OutletMappingPage: React.FC = () => {
   const counts: Partial<Record<Tab, number>> = {
     review: queues?.new_unreviewed.length,
     brand: queues?.missing_brand.length,
+    unattributed: queues?.unattributed_sales?.length,
     code: queues?.missing_code.length,
     linked: queues?.linked_outlets,
   };
@@ -666,6 +788,7 @@ export const OutletMappingPage: React.FC = () => {
         {tab === 'review' && <ReviewTab items={queues?.new_unreviewed ?? []} onChanged={loadQueues} />}
         {tab === 'linked' && <LinkedTab count={queues?.linked_outlets ?? 0} onChanged={loadQueues} />}
         {tab === 'brand' && <BrandTab items={queues?.missing_brand ?? []} onChanged={loadQueues} />}
+        {tab === 'unattributed' && <UnattributedTab items={queues?.unattributed_sales ?? []} onChanged={loadQueues} />}
         {tab === 'code' && <CodeTab items={queues?.missing_code ?? []} onChanged={loadQueues} />}
         {tab === 'history' && <HistoryTab />}
       </Card>

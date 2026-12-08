@@ -2,9 +2,17 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { DashboardPage } from './DashboardPage';
+import { NotificationBell } from '../components/layout/NotificationBell';
 import { ADMIN_USER, EMPLOYEE_USER, baseRoutes, json, mockApi, renderWithProviders, signIn } from '../test/utils';
 import { defaultLayout, mergeLayout } from '../components/dashboard/registry';
 import { tallyState } from '../components/dashboard/tallyState';
+
+/** The dashboard plus the header bell: "Needs attention" items now live in the bell, not on the dashboard. */
+async function renderDash() {
+  renderWithProviders(<><NotificationBell /><DashboardPage /></>);
+  expect(screen.queryByTestId('attention-strip')).not.toBeInTheDocument();     // nothing on the dashboard itself
+  fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+}
 
 function summary() {
   return {
@@ -67,18 +75,18 @@ describe('Dashboard - layout registry', () => {
 });
 
 describe('Dashboard - admin, customisable', () => {
-  beforeEach(() => { localStorage.clear(); signIn(ADMIN_USER); });
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear(); signIn(ADMIN_USER); });
 
-  it('default layout: the essential cards only; needs-attention strip with an accurate Tally status and the monthly close', async () => {
+  it('default layout: the essential cards only; needs-attention items (in the bell) with an accurate Tally status and the monthly close', async () => {
     mockApi(adminRoutes());
-    renderWithProviders(<DashboardPage />);
+    await renderDash();
     await waitFor(() => expect(kpiTitles()).toEqual(['Sales', 'Collected', 'Outstanding', 'Over 90 days', 'Visits', 'Geo Compliance']));
     expect(screen.queryByText('Field Representatives')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('attention-tally')).toHaveTextContent('Tally connection lost'));
     const tally = screen.getByTestId('attention-tally');
     expect(tally).toHaveTextContent(/No signal from the office computer/);
     expect(tally).not.toHaveTextContent(/Standby/i);                       // OFFLINE is never softened to "standby"
-    expect(await screen.findByTestId('attention-month-close')).toHaveTextContent('October 2026 is ready to review and lock');
+    expect(await screen.findByTestId(/attention-month-close/)).toHaveTextContent('October 2026 is ready to review and lock');
     expect(screen.getByTestId('attention-awaiting-tally')).toHaveTextContent('₹1,00,000');
     expect(screen.getByTestId('section-ageing')).toBeInTheDocument();
     expect(screen.getByTestId('brand-table')).toHaveTextContent('USHA');
@@ -91,7 +99,7 @@ describe('Dashboard - admin, customisable', () => {
       alert('tally_agent_heartbeat', 'Tally connection lost', 'CRITICAL'),
       alert('disk_root', 'Server storage is almost full (84% used)', 'WARNING'),
       alert('stale_visits', '33 visit(s) not checked out after 4 hours', 'WARNING')] }));
-    renderWithProviders(<DashboardPage />);
+    await renderDash();
     const sys = await screen.findByTestId('attention-system');
     expect(sys).toHaveTextContent('System health: 2 warnings');
     expect(sys).toHaveTextContent(/Server storage is almost full.*33 visit\(s\) not checked out/);
@@ -141,16 +149,20 @@ describe('Dashboard - admin, customisable', () => {
     const hidden = { layout: { version: 1, kpis: defaultLayout('ADMIN').kpis.map((k) => ({ ...k, visible: false })),
       sections: defaultLayout('ADMIN').sections.map((s) => ({ ...s, visible: false })) } };
     mockApi(adminRoutes({ '/api/v1/dashboard/preferences': hidden }));
-    renderWithProviders(<DashboardPage />);
+    await renderDash();
     expect(await screen.findByText(/Everything is hidden/)).toBeInTheDocument();
     expect(screen.queryByTestId('kpi-grid')).not.toBeInTheDocument();
-    expect(screen.getByTestId('attention-tally')).toHaveTextContent('Tally connection lost');
-    expect(await screen.findByTestId('attention-month-close')).toBeInTheDocument();
+    expect(await screen.findByTestId('attention-tally')).toHaveTextContent('Tally connection lost');
+    expect(await screen.findByTestId(/attention-month-close/)).toBeInTheDocument();
+    // "Remind me later" hides the monthly close for this session; the other items stay
+    fireEvent.click(screen.getByRole('button', { name: /Remind me later: Monthly close/ }));
+    await waitFor(() => expect(screen.queryByTestId(/attention-month-close/)).not.toBeInTheDocument());
+    expect(screen.getByTestId('attention-tally')).toBeInTheDocument();
   });
 });
 
 describe('Dashboard - Team Leader and FOS', () => {
-  beforeEach(() => { localStorage.clear(); signIn(EMPLOYEE_USER); });
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear(); signIn(EMPLOYEE_USER); });
 
   const TL_SUMMARY = { period: '2026-11', locked: false, viewer: 'TEAM_LEADER', scope: 'TEAM', totals: null, fos: [], daily: [], rules: '' };
 
@@ -188,7 +200,7 @@ describe('Dashboard - Team Leader and FOS', () => {
         collection_achieved: '50000', current_collection_achieved: '0', old_outstanding_collection_achieved: '0',
         unallocated_collection: '0', collection_remaining: '0', collection_pct: null, flags: [] }] },
     });
-    renderWithProviders(<DashboardPage />);
+    await renderDash();
     expect(await screen.findByText('My Day')).toBeInTheDocument();
     expect(await screen.findByTestId('my-outlet-targets')).toHaveTextContent(/Gupta Electronics.*5,00,000.*1,00,000.*\(20%\)/);
     expect(screen.getByTestId('attention-no-visits')).toHaveTextContent('No visits planned for today');

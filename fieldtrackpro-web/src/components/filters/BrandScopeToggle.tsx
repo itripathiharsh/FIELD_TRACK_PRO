@@ -1,4 +1,5 @@
 import { History } from 'lucide-react';
+import { SHOW_DISCONTINUED_BRANDS } from '../../utils/biFilters';
 
 interface Props {
   /** true = discontinued brands included (history view). */
@@ -15,6 +16,7 @@ interface Props {
  * Used by the Dashboard and every Reports & Collections tab, so the brand scope means the same thing everywhere.
  */
 export function BrandScopeToggle({ includeInactive, onChange, hiddenBrands, disabled, disabledReason }: Props) {
+  if (!SHOW_DISCONTINUED_BRANDS) return null; // discontinued brands are shown nowhere
   const hidden = (hiddenBrands || []).filter(Boolean);
   const title = disabled
     ? disabledReason

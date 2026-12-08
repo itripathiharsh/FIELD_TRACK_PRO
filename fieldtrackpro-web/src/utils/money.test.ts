@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   clampAmountInput,
   formatMoney,
+  groupIndianInput,
   parseAmountToPaise,
   paiseToAmountString,
   sumPaise,
@@ -75,5 +76,20 @@ describe('formatMoney', () => {
     expect(formatMoney('')).toBe('—');
     expect(formatMoney('abc')).toBe('—');
     expect(formatMoney(NaN)).toBe('—');
+  });
+});
+
+describe('groupIndianInput (typed amounts shown with Indian commas)', () => {
+  it('groups thousands, lakhs and crores while keeping what was typed', () => {
+    expect(groupIndianInput('')).toBe('');
+    expect(groupIndianInput('2500')).toBe('2,500');
+    expect(groupIndianInput('250000')).toBe('2,50,000');
+    expect(groupIndianInput('25000000')).toBe('2,50,00,000');
+    expect(groupIndianInput('1234567.5')).toBe('12,34,567.5');
+    expect(groupIndianInput('250000.')).toBe('2,50,000.');      // the dot stays so decimals can be typed
+    expect(groupIndianInput('999')).toBe('999');
+    expect(groupIndianInput('0')).toBe('0');
+    expect(groupIndianInput('.5')).toBe('0.5');
+    expect(groupIndianInput(800000)).toBe('8,00,000');
   });
 });

@@ -12,6 +12,9 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../../api/client';
 import { NotificationItem, NotificationType } from '../../types';
+import { useAttention } from '../../context/AttentionContext';
+import type { AttentionItem } from '../../context/AttentionContext';
+import { AttentionList } from '../dashboard/parts';
 
 export const NotificationBell: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -20,6 +23,16 @@ export const NotificationBell: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  // "Needs attention" (monthly close, Tally connection, system health, collections awaiting Tally, approvals...):
+  // shown here at the top of the list instead of on the dashboard.
+  const { items: attention, dismiss } = useAttention();
+  const attentionCount = attention.filter((a) => a.tone === 'warn' || a.tone === 'bad').length;
+  const badge = unreadCount + attentionCount;
+  const openAttention = (a: AttentionItem) => {
+    if (!a.action) return;
+    setIsOpen(false);
+    navigate(a.action.to, a.action.state !== undefined ? { state: a.action.state } : undefined);
+  };
 
   const fetchUnreadCount = async () => {
     try {
@@ -149,9 +162,9 @@ export const NotificationBell: React.FC = () => {
         aria-expanded={isOpen}
       >
         <Bell className="w-5 h-5" />
-        {unreadCount > 0 && (
+        {badge > 0 && (
           <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 bg-amber-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center animate-in zoom-in duration-200">
-            {unreadCount > 99 ? '99+' : unreadCount}
+            {badge > 99 ? '99+' : badge}
           </span>
         )}
       </button>
@@ -178,13 +191,19 @@ export const NotificationBell: React.FC = () => {
             )}
           </div>
 
-          <div className="max-h-[380px] overflow-y-auto divide-y divide-outline-variant/30">
+          <div className="max-h-[70vh] overflow-y-auto divide-y divide-outline-variant/30">
+            {attention.length > 0 && (
+              <div data-testid="bell-attention">
+                <div className="px-4 pt-3 text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">Needs attention</div>
+                <AttentionList items={attention} onAction={openAttention} onDismiss={(a) => dismiss(a.id)} />
+              </div>
+            )}
             {isLoading ? (
               <div className="p-8 text-center text-xs text-on-surface-variant flex flex-col items-center gap-2">
                 <Clock className="w-5 h-5 animate-spin text-primary" />
                 Loading notifications...
               </div>
-            ) : notifications.length === 0 ? (
+            ) : notifications.length === 0 && attention.length === 0 ? (
               <div className="p-8 text-center text-xs text-on-surface-variant flex flex-col items-center gap-2">
                 <Bell className="w-6 h-6 text-on-surface-variant/40" />
                 <span>No notifications yet.</span>
