@@ -90,6 +90,82 @@ def _masked(url: str) -> str:
     return f"{host if ':' in host else host + ':5432'}/{db} (user {user})"
 
 
+COMPANY_ROWS = """
+    SELECT COALESCE(tally_voucher_guid, split_part(source_reference, '::', 1)) AS g FROM invoices WHERE source::text LIKE 'TALLY%'
+    UNION ALL SELECT COALESCE(tally_voucher_guid, split_part(source_reference, '::', 1)) FROM payments WHERE source::text LIKE 'TALLY%'
+    UNION ALL SELECT tally_guid FROM tally_debtor_ledgers
+    UNION ALL SELECT tally_voucher_guid FROM tally_ledger_adjustments
+"""
+GUID_PREFIX_RX = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-"
+TAGGED_TABLES = (("invoices", "source::text LIKE 'TALLY%'"), ("payments", "source::text LIKE 'TALLY%'"),
+                 ("tally_debtor_ledgers", "TRUE"), ("tally_ledger_adjustments", "TRUE"), ("tally_open_bills", "TRUE"))
+
+
+def company_check(conn, text, has_table, has_column) -> int:
+    """Release 3.5: which Tally company the data belongs to, and what each agent reports / is bound to. Read-only.
+    Returns the number of problems (the deploy stops on any). Runs before AND after the migration."""
+    problems = 0
+    expected = (os.environ.get("TALLY_PRIMARY_COMPANY_GUID") or "").strip() or None
+    if not all(has_table(t) for t in ("invoices", "payments", "tally_debtor_ledgers", "tally_ledger_adjustments",
+                                      "sync_agents")):
+        print("\nTally companies: (Tally tables absent - skipped)")
+        return 0
+    print("\nTally companies (release 3.5):")
+    rows = conn.execute(text(f"SELECT left(g, 36) AS guid, count(*) AS n FROM ({COMPANY_ROWS}) x "
+                             f"WHERE g IS NOT NULL GROUP BY 1 ORDER BY 2 DESC")).all()
+    bad = conn.execute(text(f"SELECT count(*) FROM ({COMPANY_ROWS}) x WHERE g IS NULL OR g !~* :rx"),
+                       {"rx": GUID_PREFIX_RX}).scalar()
+    for r in rows:
+        print(f"   data company {r.guid}: {r.n} Tally rows")
+    data_company = rows[0].guid if len(rows) == 1 else None
+    if bad:
+        print(f"   PROBLEM: {bad} Tally row(s) without a '<company guid>-' prefix")
+        problems += 1
+    if len(rows) > 1:
+        print("   PROBLEM: Tally rows of more than one company - the 3.5 migration refuses to seed")
+        problems += 1
+    if expected:
+        ok = (not rows) or data_company == expected
+        print(f"   TALLY_PRIMARY_COMPANY_GUID={expected}: {'matches the data' if ok else 'DOES NOT MATCH the data'}")
+        problems += 0 if ok else 1
+    elif rows:
+        print("   note: set TALLY_PRIMARY_COMPANY_GUID=<data company> so the migration verifies it too")
+    bound_col = has_column("sync_agents", "bound_company_guid")
+    cols = ("name, is_active, tally_status, tally_company_guid, tally_company_name, "
+            + ("bound_company_guid" if bound_col else "NULL AS bound_company_guid"))
+    registered = set()
+    if has_table("tally_companies"):
+        registered = {r[0] for r in conn.execute(text("SELECT guid FROM tally_companies"))}
+    for a in conn.execute(text(f"SELECT {cols} FROM sync_agents ORDER BY is_active DESC, last_heartbeat_at DESC NULLS LAST")):
+        note = ""
+        if not bound_col and data_company and a.tally_company_guid and a.tally_company_guid != data_company:
+            note = f"  <- reports another company than the data; release 3.5 binds it to {data_company}"
+        print(f"   agent {a.name[:40]!r} active={a.is_active} status={a.tally_status} "
+              f"reported={a.tally_company_guid} ({a.tally_company_name}) bound={a.bound_company_guid}{note}")
+        if bound_col and a.is_active and a.bound_company_guid and a.bound_company_guid not in registered:
+            print("      PROBLEM: bound to a company that is not registered")
+            problems += 1
+    if has_table("tally_companies"):
+        comps = conn.execute(text("SELECT guid, name, is_primary FROM tally_companies ORDER BY is_primary DESC, name")).all()
+        for c in comps:
+            print(f"   registered {c.guid} {c.name!r} primary={c.is_primary}")
+        primary = next((c.guid for c in comps if c.is_primary), None)
+        if data_company and primary != data_company:
+            print(f"   PROBLEM: primary company {primary} is not the data company {data_company}")
+            problems += 1
+        if has_column("invoices", "company_guid"):
+            untagged = 0
+            for t, cond in TAGGED_TABLES:
+                n = conn.execute(text(f"SELECT count(*) FROM {t} WHERE company_guid IS NULL AND {cond}")).scalar()
+                if n:
+                    print(f"   PROBLEM: {t}: {n} Tally rows without a company")
+                    untagged += 1
+            problems += untagged
+            if not untagged:
+                print("   every Tally row has its company")
+    return problems
+
+
 def main() -> int:
     from sqlalchemy import create_engine, text
     from sqlalchemy.exc import SQLAlchemyError
@@ -201,6 +277,8 @@ def main() -> int:
                 problems += 1
             else:
                 print("\n   (matches nothing - safe to run on this database)")
+
+        problems += company_check(conn, text, has_table, has_column)
 
     print("\nRESULT:", "OK to proceed (review the lists above)" if not problems else f"{problems} problem(s) - resolve before migrating")
     return 1 if problems else 0

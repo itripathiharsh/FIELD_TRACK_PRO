@@ -874,12 +874,17 @@ async def _audit(session, agent, op, entity, count, st: _Stats, started, batch_i
 # Snapshot runs (shared by ledgers / bills / manifest)
 # ---------------------------------------------------------------------------
 
+def _bound(agent):
+    from app.services.tally_company_service import agent_company
+    return agent_company(agent)
+
+
 async def _run(session, agent, snapshot_id: str, kind: str, company_guid: Optional[str] = None,
                **fields) -> TallySnapshotRun:
     run = await session.get(TallySnapshotRun, snapshot_id)
     if run is None:
         run = TallySnapshotRun(id=snapshot_id, agent_id=agent.id, kind=kind, status="RECEIVING",
-                               received_count=0, company_guid=company_guid or agent.tally_company_guid, **fields)
+                               received_count=0, company_guid=company_guid or _bound(agent), **fields)
         session.add(run)
         await session.flush()
     elif run.kind != kind:
@@ -1384,9 +1389,10 @@ async def reconcile(agent: SyncAgent, batch, session: AsyncSession) -> dict:
       stale    listed with a higher AlterID than the version FieldTrack processed
       extra    processed by FieldTrack, dated in the window, ACTIVE, but no longer listed by Tally
     """
-    if agent.tally_company_guid and batch.company_guid and agent.tally_company_guid != batch.company_guid:
+    bound = _bound(agent)
+    if bound and batch.company_guid and bound != batch.company_guid:
         raise ReconcileCompanyMismatch(
-            f"reconcile for company {batch.company_guid} refused: this agent is bound to {agent.tally_company_guid}")
+            f"reconcile for company {batch.company_guid} refused: this agent is bound to {bound}")
     listed = {}
     for e in batch.entries:
         listed[e.guid] = max(int(e.alter_id or 0), listed.get(e.guid, 0))
@@ -1400,7 +1406,7 @@ async def reconcile(agent: SyncAgent, batch, session: AsyncSession) -> dict:
     missing = sorted(g for g in listed if g not in held or held[g][1] != STATE_ACTIVE)
     stale = sorted(g for g, a in listed.items() if g in held and held[g][1] == STATE_ACTIVE and held[g][0] < a)
     # 3.5: "extra" = this company's vouchers only (another company's vouchers are never extras of this one).
-    company = batch.company_guid or agent.tally_company_guid
+    company = batch.company_guid or bound
     from app.services.tally_company_service import owned_by
     idx_scope = (owned_by(TallyVoucherIndex.company_guid, TallyVoucherIndex.guid, company) if company
                  else TallyVoucherIndex.company_guid.is_(None))

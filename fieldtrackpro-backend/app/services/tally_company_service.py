@@ -2,7 +2,7 @@
 Tally company isolation (release 3.5, phase 3) - the ONE place deciding which company a Tally batch / row belongs to.
 
 Rules
-  * An agent is bound to ONE company: the first company it reports, kept in sync_agents.tally_company_guid. A batch for
+  * An agent is bound to ONE company, kept in sync_agents.bound_company_guid (see :func:`agent_company`). A batch for
     another company is refused (409 COMPANY_MISMATCH); a heartbeat never re-binds it. A second company needs its own
     agent registration (one agent instance per company on the client VM).
   * Every row synced from Tally carries company_guid. Rows written before 3.5 are recognised by their GUID prefix
@@ -59,9 +59,25 @@ async def ensure_company(session: AsyncSession, guid: Optional[str], name: Optio
     return c
 
 
+# Heartbeat statuses in which the agent itself refuses to sync (agent 2.2+/3.x): the company it reports then is NOT
+# the company it is configured for, so it must never bind the agent.
+REFUSING_STATUSES = frozenset({"WRONG_COMPANY", "MULTIPLE_COMPANIES", "NO_COMPANY_GUID", "NO_COMPANY",
+                               "NO_COMPANY_LOADED"})
+
+
+def agent_company(agent) -> Optional[str]:
+    """The company ``agent`` is bound to (None = not bound yet). Only ``bound_company_guid`` counts:
+    ``tally_company_guid`` is merely what the agent last reported, and pre-3.5 servers overwrite it on every heartbeat
+    (that is how a Services agent came to show SGRG Technologies while Technologies was open in Tally)."""
+    if agent is None:
+        return None
+    return (getattr(agent, "bound_company_guid", None) or "").strip() or None
+
+
 async def bind_batch_company(session: AsyncSession, agent, batch_company: Optional[str]) -> Optional[str]:
-    """The company of a batch from ``agent``. Refuses a batch for another company than the agent is bound to."""
-    bound = (agent.tally_company_guid or "").strip() or None
+    """The company of a batch from ``agent``. Refuses a batch for another company than the agent is bound to; an
+    unbound agent is bound to the company of its first batch."""
+    bound = agent_company(agent)
     sent = (batch_company or "").strip() or None
     if bound and sent and bound != sent:
         raise BaseAPIException(
@@ -71,7 +87,11 @@ async def bind_batch_company(session: AsyncSession, agent, batch_company: Option
         )
     company = sent or bound
     if company:
-        await ensure_company(session, company, agent.tally_company_name)
+        # the reported name only names the company the agent reported (it may have reported another one last)
+        reported = (agent.tally_company_guid or "").strip()
+        await ensure_company(session, company, agent.tally_company_name if reported == company else None)
+        if not bound:
+            agent.bound_company_guid = company
     return company
 
 

@@ -23,6 +23,8 @@ class SyncAgentRead(BaseModel):
     organization_id: str
     tally_company_guid: Optional[str] = None
     tally_company_name: Optional[str] = None
+    # 3.5: the company this agent may send data for (tally_company_* above = what it last reported)
+    bound_company_guid: Optional[str] = None
     is_active: bool
     agent_version: Optional[str] = None
     tally_status: Optional[str] = "OFFLINE"

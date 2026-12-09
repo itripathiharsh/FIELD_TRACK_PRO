@@ -148,7 +148,7 @@ async def test_re_dated_voucher_moves_its_index_date(env):
 async def test_reconcile_refuses_another_company(env):
     async with AsyncSessionLocal() as s:
         ag = (await s.execute(select(SyncAgent).where(SyncAgent.id == uuid.UUID(env["agent_h"]["X-Agent-Id"])))).scalar_one()
-        ag.tally_company_guid = "COMPANY-A"
+        ag.bound_company_guid = "COMPANY-A"  # 3.5: the binding (tally_company_guid = last reported only)
         await s.commit()
     await _reconcile(env, [], company="COMPANY-B", status=409)
     await _reconcile(env, [], company="COMPANY-A")

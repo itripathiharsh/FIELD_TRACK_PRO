@@ -120,6 +120,36 @@ async def list_sync_agents(session: DbSession):
     return [SyncAgentRead.model_validate(a) for a in agents]
 
 
+class AgentCompanyBind(BaseModel):
+    company_guid: str
+
+
+@router.patch("/agents/{agent_id}/company", response_model=SyncAgentRead, dependencies=[AdminOnly])
+async def bind_agent_company(agent_id: uuid.UUID, body: AgentCompanyBind, session: DbSession,
+                             current_user: CurrentUser):
+    """3.5: (re)binds an agent to a REGISTERED Tally company - the admin's way out when an agent got bound to the
+    wrong company. A heartbeat never changes the binding; this is audited in the server log."""
+    import logging
+    from app.models.tally_company import TallyCompany
+    agent = await session.get(SyncAgent, agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    guid = body.company_guid.strip()
+    company = await session.get(TallyCompany, guid) if guid else None
+    if company is None:
+        raise HTTPException(status_code=422, detail="Register the company first (POST /integrations/tally/companies)")
+    before = agent.bound_company_guid
+    agent.bound_company_guid = company.guid
+    health = dict(agent.health or {})
+    if health.pop("company_mismatch", None) is not None:
+        agent.health = health
+    await session.commit()
+    await session.refresh(agent)
+    logging.getLogger(__name__).warning("event=agent_company_rebound agent_id=%s before=%s after=%s by_user=%s",
+                                        agent.id, before, company.guid, current_user.id)
+    return SyncAgentRead.model_validate(agent)
+
+
 @router.get(
     "/status",
     response_model=TallyIntegrationStatusResponse,
@@ -356,7 +386,7 @@ async def _apply_company_patch(session, c, body: TallyCompanyPatch) -> None:
         c.note = body.note.strip()[:300] or None
 
 
-@router.get("/companies")
+@router.get("/companies", dependencies=[AdminOnly])
 async def list_tally_companies(session: DbSession):
     """The Tally companies FieldTrack reads, with their brand restriction and cut-over date."""
     from app.models.tally_company import TallyCompany
@@ -390,7 +420,7 @@ async def update_tally_company(guid: str, body: TallyCompanyPatch, session: DbSe
     return await _company_out(session, c)
 
 
-@router.get("/companies/brand-summary")
+@router.get("/companies/brand-summary", dependencies=[AdminOnly])
 async def tally_company_brand_summary(session: DbSession):
     """Live Tally invoices / receipts per company and brand (the RR line = SGRG Services RR + SGRG Technologies RR;
     every voucher counted once - identity is the Tally GUID), plus the SGRG Services RR invoices dated on/after a

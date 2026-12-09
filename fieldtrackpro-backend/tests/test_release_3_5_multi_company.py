@@ -39,6 +39,15 @@ async def two():
             b = (await s.execute(select(Brand).where(Brand.normalized_name == key))).scalar_one_or_none()
             if b is None:
                 s.add(Brand(name=name, normalized_name=key, is_active=True))
+        await s.flush()
+        # the "Singer Sales" voucher-type rule the 3.5 migration seeds where the brands exist (production has it; a
+        # brand-new test database has no brands at migration time, so it is created here)
+        from app.models.brand_attribution import TallyBrandRule
+        if (await s.execute(select(TallyBrandRule).where(TallyBrandRule.match_type == "VOUCHER_TYPE",
+                                                         TallyBrandRule.pattern == "singer sales"))).first() is None:
+            singer = (await s.execute(select(Brand).where(Brand.normalized_name == "singer"))).scalar_one()
+            s.add(TallyBrandRule(match_type="VOUCHER_TYPE", pattern="singer sales", brand_id=singer.id,
+                                 is_active=True, note="test: as seeded by migration g5b1"))
         admin = User(email=f"admin_35c_{tag}@fieldtrack.test", password_hash=hash_password("Admin123!"),
                      role=Role.ADMIN, is_active=True)
         s.add(admin)

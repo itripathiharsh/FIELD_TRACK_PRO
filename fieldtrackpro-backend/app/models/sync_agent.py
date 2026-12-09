@@ -29,6 +29,10 @@ class SyncAgent(Base):
     # Target Tally company metadata
     tally_company_guid: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     tally_company_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # 3.5: the ONE Tally company this agent may send data for. Set at registration, by the agent's first healthy
+    # heartbeat, by the 3.5 migration, or by an admin; never by a heartbeat afterwards. tally_company_guid/name above
+    # are only "what the agent last reported" (pre-3.5 servers overwrite them on every heartbeat).
+    bound_company_guid: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     agent_version: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)

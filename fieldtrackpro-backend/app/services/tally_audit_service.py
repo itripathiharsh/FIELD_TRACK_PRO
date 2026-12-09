@@ -41,7 +41,7 @@ async def record_read_audit(
         agent_id=agent.id if agent else None,
         agent_name=agent.name if agent else None,
         company_name=agent.tally_company_name if agent else None,
-        company_guid=agent.tally_company_guid if agent else None,
+        company_guid=(agent.bound_company_guid or agent.tally_company_guid) if agent else None,
         details=details,
     )
     session.add(audit_entry)
@@ -137,7 +137,7 @@ def _map_writeback_to_audit_item(job: TallyWritebackQueue, agent: Optional[SyncA
         agent_id=agent.id if agent else None,
         agent_name=agent.name if agent else None,
         company_name=agent.tally_company_name if agent else None,
-        company_guid=agent.tally_company_guid if agent else None,
+        company_guid=(agent.bound_company_guid or agent.tally_company_guid) if agent else None,
         tally_guid=job.tally_guid,
         tally_voucher_number=job.tally_voucher_number,
         writeback_job_id=job.id,

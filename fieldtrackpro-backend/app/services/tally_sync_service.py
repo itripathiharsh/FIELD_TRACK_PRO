@@ -95,6 +95,8 @@ async def register_agent(data: SyncAgentCreate, session: AsyncSession) -> tuple[
         api_key_hash=key_hash,
         tally_company_guid=data.tally_company_guid,
         tally_company_name=data.tally_company_name,
+        # 3.5: a company given at registration is the binding (an admin chose it)
+        bound_company_guid=(data.tally_company_guid or "").strip() or None,
         is_active=True,
     )
     session.add(agent)
@@ -190,23 +192,34 @@ async def record_heartbeat(
     agent.agent_version = data.agent_version
     agent.tally_status = data.tally_status or "OFFLINE"
     _store_health(agent, data.checkpoints, now)
-    # 3.5: an agent is bound to the first company it reports. A heartbeat from another company never re-binds it
-    # (its batches are refused with COMPANY_MISMATCH): the mismatch is recorded in the agent health for the admin.
-    bound = (agent.tally_company_guid or "").strip() or None
-    if data.company_guid and bound and data.company_guid != bound:
+    # 3.5: tally_company_guid/name = what the agent reports now (shown to the admin). The BINDING
+    # (bound_company_guid) is set once - by the first healthy heartbeat of an unbound agent - and a heartbeat never
+    # changes it afterwards. An agent that itself refuses the open company (WRONG_COMPANY, MULTIPLE_COMPANIES, ...)
+    # never binds; a heartbeat reporting another company than the bound one is recorded in the agent health.
+    from app.services.tally_company_service import REFUSING_STATUSES, agent_company, ensure_company
+    reported = (data.company_guid or "").strip() or None
+    if data.company_name:
+        agent.tally_company_name = data.company_name
+    if reported:
+        agent.tally_company_guid = reported
+    bound = agent_company(agent)
+    status_up = (data.tally_status or "").upper()
+    health = dict(agent.health or {})
+    if reported and bound and reported != bound:
         import logging
         logging.getLogger(__name__).warning(
-            "event=agent_company_mismatch agent_id=%s bound=%s reported=%s", agent.id, bound, data.company_guid)
-        health = dict(agent.health or {})
-        health["company_mismatch"] = {"bound": bound, "reported": data.company_guid, "at": now.isoformat()}
+            "event=agent_company_mismatch agent_id=%s bound=%s reported=%s status=%s",
+            agent.id, bound, reported, status_up)
+        health["company_mismatch"] = {"bound": bound, "reported": reported, "reported_name": data.company_name,
+                                      "status": status_up, "at": now.isoformat()}
         agent.health = health
     else:
-        if data.company_name:
-            agent.tally_company_name = data.company_name
-        if data.company_guid:
-            agent.tally_company_guid = data.company_guid
-            from app.services.tally_company_service import ensure_company
-            await ensure_company(session, data.company_guid, data.company_name)
+        if "company_mismatch" in health and reported == bound:
+            health.pop("company_mismatch")
+            agent.health = health
+        if reported and not bound and status_up not in REFUSING_STATUSES:
+            agent.bound_company_guid = reported
+            await ensure_company(session, reported, data.company_name)
 
     await session.commit()
     return HeartbeatResponse(
