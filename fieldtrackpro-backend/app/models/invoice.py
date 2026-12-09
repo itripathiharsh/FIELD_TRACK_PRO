@@ -92,6 +92,9 @@ class Invoice(Base):
     # 3.5: the Tally company the row came from (SGRG Services / SGRG Technologies); NULL = not from Tally.
     company_guid: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     tally_voucher_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    # 3.5: the voucher's sales-side ledgers ("Sales VU; Output CGST 9%"): Tally's brand of the sale. NULL = stored
+    # before this was captured (re-requested through reconciliation); '' = processed, no such line.
+    tally_sales_ledger: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     tally_alter_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     narration: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     tally_retired_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

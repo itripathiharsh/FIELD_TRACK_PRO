@@ -56,6 +56,20 @@ AdminOnly = Depends(require_role(Role.ADMIN))
 AnyAuth = Depends(require_role(Role.ADMIN, Role.EMPLOYEE))
 
 
+async def _outlet_in_brand_scope(customer_id: uuid.UUID, session: DbSession) -> None:
+    """Release 3.5: an outlet that belongs only to discontinued brands (Oppo / Philips ...) is shown nowhere, so
+    opening it by id answers 'not found' exactly like a missing outlet (see brand_scope.discontinued_outlet_ids)."""
+    from app.exceptions.custom import BaseAPIException
+    from app.services.brand_scope import is_outlet_visible
+
+    if not await is_outlet_visible(session, customer_id):
+        raise BaseAPIException(status_code=404, detail=f"Customer with id '{customer_id}' not found.",
+                               error_code="CUSTOMER_NOT_FOUND")
+
+
+OutletInScope = Depends(_outlet_in_brand_scope)
+
+
 @router.post("", response_model=CustomerRead, status_code=201, dependencies=[AdminOnly])
 async def create_customer(
     data: CustomerCreate,
@@ -163,7 +177,7 @@ async def reject_customer_prospect(
     return CustomerProspectRead.from_model(prospect)
 
 
-@router.post("/{customer_id}/mark-tally-entry-done", response_model=CustomerRead, dependencies=[AdminOnly])
+@router.post("/{customer_id}/mark-tally-entry-done", response_model=CustomerRead, dependencies=[AdminOnly, OutletInScope])
 async def mark_customer_tally_entry_done(
     customer_id: uuid.UUID,
     current_user: CurrentUser,
@@ -254,7 +268,7 @@ async def list_customer_map_locations(
     return out
 
 
-@router.get("/{customer_id}", response_model=CustomerRead, dependencies=[AnyAuth])
+@router.get("/{customer_id}", response_model=CustomerRead, dependencies=[AnyAuth, OutletInScope])
 async def get_customer(customer_id: uuid.UUID, current_user: CurrentUser, session: DbSession):
     """
     An EMPLOYEE may only view an outlet in their scope (assigned / on their
@@ -268,7 +282,7 @@ async def get_customer(customer_id: uuid.UUID, current_user: CurrentUser, sessio
     return read
 
 
-@router.patch("/{customer_id}", response_model=CustomerRead, dependencies=[AdminOnly])
+@router.patch("/{customer_id}", response_model=CustomerRead, dependencies=[AdminOnly, OutletInScope])
 async def update_customer(
     customer_id: uuid.UUID, data: CustomerUpdate, session: DbSession
 ):
@@ -278,7 +292,7 @@ async def update_customer(
     return read
 
 
-@router.get("/{customer_id}/account", response_model=AccountSummary, dependencies=[AnyAuth])
+@router.get("/{customer_id}/account", response_model=AccountSummary, dependencies=[AnyAuth, OutletInScope])
 async def get_customer_account(customer_id: uuid.UUID, current_user: CurrentUser, session: DbSession):
     """
     Outlet Account panel: outstanding/due/overdue, days outstanding,
@@ -291,7 +305,7 @@ async def get_customer_account(customer_id: uuid.UUID, current_user: CurrentUser
     return await account_service.get_account_summary(customer_id, current_user, session)
 
 
-@router.get("/{customer_id}/history", response_model=HistoryPage, dependencies=[AnyAuth])
+@router.get("/{customer_id}/history", response_model=HistoryPage, dependencies=[AnyAuth, OutletInScope])
 async def get_customer_history(
     customer_id: uuid.UUID, current_user: CurrentUser, session: DbSession,
     limit: int = Query(default=200, ge=1, le=1000), offset: int = Query(default=0, ge=0),
@@ -300,7 +314,7 @@ async def get_customer_history(
     return await account_service.get_account_history(customer_id, current_user, session, limit, offset)
 
 
-@router.get("/{customer_id}/invoices", response_model=list[InvoiceRead], dependencies=[AnyAuth])
+@router.get("/{customer_id}/invoices", response_model=list[InvoiceRead], dependencies=[AnyAuth, OutletInScope])
 async def list_customer_invoices(customer_id: uuid.UUID, current_user: CurrentUser, session: DbSession):
     """Full invoice history for an outlet, each annotated with real calculated aging."""
     await account_service.assert_employee_can_view_account(customer_id, current_user, session)
@@ -308,13 +322,13 @@ async def list_customer_invoices(customer_id: uuid.UUID, current_user: CurrentUs
     return [await invoice_service.to_invoice_read(inv, session) for inv in invoices]
 
 
-@router.get("/{customer_id}/orders", response_model=list[OrderRead], dependencies=[AnyAuth])
+@router.get("/{customer_id}/orders", response_model=list[OrderRead], dependencies=[AnyAuth, OutletInScope])
 async def list_customer_orders(customer_id: uuid.UUID, current_user: CurrentUser, session: DbSession):
     """Every order captured on this outlet, across its full visit history (P2-B)."""
     return await media_service.list_customer_orders(customer_id, current_user, session)
 
 
-@router.post("/{customer_id}/location-proposals", response_model=LocationProposalRead, status_code=201, dependencies=[AnyAuth])
+@router.post("/{customer_id}/location-proposals", response_model=LocationProposalRead, status_code=201, dependencies=[AnyAuth, OutletInScope])
 async def propose_customer_location(
     customer_id: uuid.UUID,
     data: LocationProposalCreate,
@@ -334,7 +348,7 @@ async def propose_customer_location(
     )
 
 
-@router.get("/{customer_id}/location-proposals", response_model=list[LocationProposalRead], dependencies=[AnyAuth])
+@router.get("/{customer_id}/location-proposals", response_model=list[LocationProposalRead], dependencies=[AnyAuth, OutletInScope])
 async def list_customer_location_proposals(
     customer_id: uuid.UUID,
     current_user: CurrentUser,
@@ -353,7 +367,7 @@ async def list_customer_location_proposals(
     )
 
 
-@router.get("/{customer_id}/requirements", response_model=list[CustomerRequirementRead], dependencies=[AnyAuth])
+@router.get("/{customer_id}/requirements", response_model=list[CustomerRequirementRead], dependencies=[AnyAuth, OutletInScope])
 async def list_customer_requirements(
     customer_id: uuid.UUID,
     current_user: CurrentUser,
@@ -371,7 +385,7 @@ async def list_customer_requirements(
     )
 
 
-@router.post("/{customer_id}/requirements", response_model=CustomerRequirementRead, status_code=201, dependencies=[AnyAuth])
+@router.post("/{customer_id}/requirements", response_model=CustomerRequirementRead, status_code=201, dependencies=[AnyAuth, OutletInScope])
 async def create_customer_requirement(
     customer_id: uuid.UUID,
     data: CustomerRequirementCreate,

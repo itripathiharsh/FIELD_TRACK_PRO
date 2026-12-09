@@ -162,6 +162,8 @@ class ReconcileResult(BaseModel):
     missing: list[str] = Field(default_factory=list)
     stale: list[str] = Field(default_factory=list)
     extra: list[str] = Field(default_factory=list)
+    # 3.5: how many of `stale` are vouchers FieldTrack asks again only to read their sales ledger (brand).
+    refresh: int = 0
 
 
 class ManifestSyncBatch(_Batch):

@@ -67,7 +67,8 @@ async def target_summary(user: CurrentUser, session: DbSession, month: str = Que
 class GoalIn(BaseModel):
     month: str = Field(..., description="YYYY-MM")
     employee_id: uuid.UUID
-    week: int = Field(default=0, ge=0, le=5, description="0 = the whole month; 1..5 = week of the month")
+    # Targets are monthly only. Kept so an older client sending week 0 still works; any other week is refused.
+    week: int = Field(default=0, description="Always 0 - targets are set for the whole month only")
     sales_goal: Decimal = Field(default=Decimal("0"), ge=0)
     current_collection_goal: Decimal = Field(default=Decimal("0"), ge=0)
     old_outstanding_collection_goal: Decimal = Field(default=Decimal("0"), ge=0)
@@ -81,7 +82,7 @@ class GoalBulkIn(BaseModel):
 @router.get("/goals", dependencies=[AnyRole])
 async def list_goals(user: CurrentUser, session: DbSession, month: str = Query(..., description="YYYY-MM"),
                      employee_id: Optional[uuid.UUID] = Query(default=None)):
-    """Monthly and weekly goals per FOS with achievement, outlet-target plan and the gap to plan.
+    """Monthly goals per FOS with achievement, outlet-target plan and the gap to plan (targets are monthly only).
     FOS = own; Team Leader = team; Admin / Accountant = every FOS (or one)."""
     y, m = svc.parse_month(month)
     return await svc.list_goals(session, user, y, m, employee_id)
@@ -89,11 +90,11 @@ async def list_goals(user: CurrentUser, session: DbSession, month: str = Query(.
 
 @router.post("/goals", dependencies=[Writers])
 async def save_goals(body: GoalBulkIn, user: CurrentUser, session: DbSession):
-    """Saves month (week 0) and week goals of one or more FOS in one transaction. ADMIN, or the FOS's Team Leader."""
+    """Saves the monthly goals of one or more FOS in one transaction. ADMIN, or the FOS's Team Leader."""
     saved, rows = [], []
-    # Month targets before weeks; caps are checked once everything is written, so moving an amount from one FOS to
-    # another in the same save never fails half-way.
-    for g in sorted(body.goals, key=lambda x: x.week):
+    # Caps are checked once everything is written, so moving an amount from one FOS to another in the same save never
+    # fails half-way.
+    for g in body.goals:
         y, m = svc.parse_month(g.month)
         row = await svc.save_goal(session, user, year=y, month=m, employee_id=g.employee_id, week=g.week,
                                   sales_goal=g.sales_goal, current_collection_goal=g.current_collection_goal,
@@ -103,7 +104,7 @@ async def save_goals(body: GoalBulkIn, user: CurrentUser, session: DbSession):
         rows.append(row)
     actor = await svc.actor_for(session, user)
     for row in rows:
-        await plan.check_fos_goal(session, actor, row.period_year, row.period_month, row.employee_id, row.week, {
+        await plan.check_fos_goal(session, actor, row.period_year, row.period_month, row.employee_id, {
             "sales_target": row.sales_goal, "current_collection_target": row.current_collection_goal,
             "old_outstanding_collection_target": row.old_outstanding_collection_goal})
     await session.commit()

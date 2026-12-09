@@ -1559,7 +1559,7 @@ class ReportService:
             ageing_bucket=col.ageing_key,
             ageing_basis=AGEING_BASIS_NOTE,
             brand_scope="all" if include_inactive_brands else "active",
-            hidden_brands=[] if include_inactive_brands else list((await load_scope(session)).inactive),
+            hidden_brands=(await load_scope(session, include_inactive_brands)).hidden_names,
         ), col.customer_ids
 
     # -----------------------------------------------------------------------

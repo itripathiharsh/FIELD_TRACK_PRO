@@ -89,5 +89,9 @@ async def get_invoice(invoice_id: uuid.UUID, session: AsyncSession) -> Invoice:
 
 
 async def list_invoices_for_customer(customer_id: uuid.UUID, session: AsyncSession) -> Sequence[Invoice]:
+    from app.services.brand_scope import load_scope
+
     repo = InvoiceRepository(session)
-    return await repo.list_by_customer(customer_id)
+    scope = await load_scope(session)
+    # Release 3.5: a discontinued brand's invoice (Oppo / Philips ...) is shown nowhere.
+    return [inv for inv in await repo.list_by_customer(customer_id) if scope.allows(inv.brand)]

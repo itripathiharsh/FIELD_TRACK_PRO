@@ -25,13 +25,13 @@ async def _queues(env):
 async def test_queue_rows_carry_outlet_details_and_codes_are_per_outlet(env):
     t = env["tag"]
     res = await _snapshot(env, [
-        {"guid": f"QA-{t}", "name": f"Queue Shop {t} (ZBR)", "is_debtor": True, "parent": "Sundry Debtors",
+        {"guid": f"QA-{t}", "name": f"Queue Shop {t} North", "is_debtor": True, "parent": "Sundry Debtors",
          "address": f"12 Mall Road {t}", "brand": None},
-        {"guid": f"QB-{t}", "name": f"Queue Shop {t} (RR)", "is_debtor": True, "parent": "Sundry Debtors"},
+        {"guid": f"QB-{t}", "name": f"Queue Shop {t} South", "is_debtor": True, "parent": "Sundry Debtors"},
     ])
     assert res["failed_count"] == 0, res
     a, b = await _ledger(f"QA-{t}"), await _ledger(f"QB-{t}")
-    # put both brand ledgers on one shop
+    # put both ledgers on one shop (names carry no brand: a bracketed brand would be picked up by rule LEDGER_NAME)
     r = await env["c"].post("/api/v1/outlet-mapping/link", json={"ledger_id": str(b.id), "target_customer_id": str(a.customer_id)},
                             headers=env["admin_h"])
     assert r.status_code == 200, r.text

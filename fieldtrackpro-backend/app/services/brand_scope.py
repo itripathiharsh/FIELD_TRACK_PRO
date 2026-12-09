@@ -29,6 +29,66 @@ from app.models.brand import Brand
 from app.services.brand_service import BRAND_ALIASES, normalize_brand_name, resolve_canonical_brand_name
 from app.services.report_filters import UNATTRIBUTED_BRAND, as_list
 
+def history_allowed(include_inactive: Any) -> bool:
+    """Whether the "include discontinued brands" history view may be honoured at all.
+
+    Off unless ``settings.show_discontinued_brands`` is set: the client works only with the active brand master, so by
+    default the request flag is ignored and every caller gets the active scope."""
+    from app.config import settings
+
+    return bool(include_inactive) and bool(settings.show_discontinued_brands)
+
+
+def discontinued_outlet_ids():
+    """SELECT of customer ids whose every brand link is a discontinued (inactive) master brand.
+
+    Such an outlet (an Oppo- or Philips-only dealer) is shown nowhere while ``settings.show_discontinued_brands`` is
+    off. An outlet with no brand link at all (created in FieldTrack, awaiting Tally) is NOT discontinued, and an outlet
+    with any active brand stays."""
+    from sqlalchemy import func
+
+    from app.models.customer_brand import CustomerBrand
+
+    return (select(CustomerBrand.customer_id)
+            .join(Brand, Brand.id == CustomerBrand.brand_id)
+            .group_by(CustomerBrand.customer_id)
+            .having(func.bool_and(Brand.is_active.is_(False))))
+
+
+def visible_outlet_clause(customer_id_col=None):
+    """SQL condition keeping only outlets of the active brand scope (``true`` when the history view is enabled)."""
+    from sqlalchemy import true
+
+    from app.config import settings
+
+    if settings.show_discontinued_brands:
+        return true()
+    if customer_id_col is None:
+        from app.models.customer import Customer
+        customer_id_col = Customer.id
+    return customer_id_col.not_in(discontinued_outlet_ids())
+
+
+async def is_outlet_visible(session: AsyncSession, customer_id: Any) -> bool:
+    from app.config import settings
+    from app.models.customer_brand import CustomerBrand
+
+    if settings.show_discontinued_brands or customer_id is None:
+        return True
+    hit = (await session.execute(
+        discontinued_outlet_ids().where(CustomerBrand.customer_id == customer_id))).first()
+    return hit is None
+
+
+async def assert_outlet_in_brand_scope(session: AsyncSession, customer_id: Any) -> None:
+    """Refuse work (a visit, a planned visit) on an outlet that is shown nowhere (discontinued brands only)."""
+    if not await is_outlet_visible(session, customer_id):
+        from app.exceptions.custom import BaseAPIException
+
+        raise BaseAPIException(status_code=404, detail=f"Customer with id '{customer_id}' not found.",
+                               error_code="CUSTOMER_NOT_FOUND")
+
+
 #: A brand filter value that matches no record (the user selected only inactive brands in the active scope).
 NO_BRAND_MATCH = "__no_active_brand__"
 UNBRANDED_KEYS = {"", "unbranded", "general", normalize_brand_name(UNATTRIBUTED_BRAND)}
@@ -54,9 +114,20 @@ class BrandScope:
         k = self.key(label)
         return k == "" or k in self.active_keys
 
+    @property
+    def hidden_names(self) -> list[str]:
+        """Discontinued brand names a screen may mention ("hidden: Oppo"). Empty while the history view is disabled:
+        the client then never sees those names anywhere."""
+        if self.include_inactive or not history_allowed(True):
+            return []
+        return list(self.inactive)
+
     def describe(self) -> str:
         if self.include_inactive:
             return "All brands, including discontinued"
+        if not history_allowed(True):
+            # The client works only with the active brands: never name the discontinued ones on screen.
+            return "Brands: " + ", ".join(self.active) if self.active else "Active brands only"
         hidden = ", ".join(self.inactive) if self.inactive else "none"
         return f"Active brands only (discontinued hidden: {hidden})"
 
@@ -67,7 +138,8 @@ async def load_scope(session: AsyncSession, include_inactive: bool = False) -> B
     active = tuple(n for n, _, a in rows if a)
     inactive = tuple(n for n, _, a in rows if not a)
     keys = frozenset(BRAND_ALIASES.get(k, k) for _, k, a in rows if a)
-    return BrandScope(include_inactive=bool(include_inactive), active=active, inactive=inactive, active_keys=keys)
+    return BrandScope(include_inactive=history_allowed(include_inactive), active=active, inactive=inactive,
+                      active_keys=keys)
 
 
 def scoped_filter(scope: BrandScope, brand: Any) -> Optional[str]:
@@ -112,6 +184,7 @@ async def month_flows(session: AsyncSession, include_inactive: bool = False) -> 
     from app.services.report_service import _brand_clause
 
     zero = Decimal("0.00")
+    include_inactive = history_allowed(include_inactive)
     flt = await effective_brand_filter(session, None, include_inactive)
     y_inv, m_inv = func.extract("year", Invoice.invoice_date), func.extract("month", Invoice.invoice_date)
     inv_q = (select(y_inv, m_inv, func.coalesce(func.sum(Invoice.amount), zero))

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.brand_scope import assert_outlet_in_brand_scope
+
 import logging
 import uuid
 from datetime import date
@@ -418,6 +420,7 @@ async def create_planned_visit(
     # Validate employee & customer
     await get_employee(target_employee_id, session)
     customer = await get_customer(data.customer_id, session)
+    await assert_outlet_in_brand_scope(session, data.customer_id)
 
     # Date validation: employees cannot plan visits in the past
     if not current_user.has_global_scope and data.planned_date < date.today():

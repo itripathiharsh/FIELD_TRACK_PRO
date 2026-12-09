@@ -27,7 +27,7 @@ from app.models.invoice import Invoice, InvoiceSource
 from app.models.payment import Payment, PaymentBrandAllocation
 from app.models.territory import Territory
 from app.services import payment_tally
-from app.services.brand_scope import NO_BRAND_MATCH, effective_brand_filter, load_scope
+from app.services.brand_scope import history_allowed, NO_BRAND_MATCH, effective_brand_filter, load_scope
 from app.services.report_filters import UNATTRIBUTED_BRAND, ist_now
 
 ZERO = Decimal("0.00")
@@ -90,6 +90,7 @@ async def get_analytics(session: AsyncSession, months: list[str], brand: Optiona
 
     wanted = set(months)
     start, end = _bounds(months)
+    include_inactive_brands = history_allowed(include_inactive_brands)
     scope = await load_scope(session, include_inactive_brands)
     flt = await effective_brand_filter(session, brand, include_inactive_brands)
 
@@ -246,6 +247,7 @@ async def get_analytics(session: AsyncSession, months: list[str], brand: Optiona
 async def _daily_flows(session: AsyncSession, start: date, end: date, include_inactive_brands: bool):
     """{(date, customer_id): sales} and {(date, customer_id): collected} in the brand scope, start <= d < end."""
     from app.services.report_service import _brand_aliases, _brand_clause
+    include_inactive_brands = history_allowed(include_inactive_brands)
     flt = await effective_brand_filter(session, None, include_inactive_brands)
     inv_q = (select(Invoice.invoice_date, Invoice.customer_id, func.coalesce(func.sum(Invoice.amount), ZERO))
              .where(Invoice.source == InvoiceSource.TALLY, Invoice.invoice_date >= start, Invoice.invoice_date < end)

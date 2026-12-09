@@ -4,6 +4,8 @@ Follows: Router â†’ Service â†’ Repository â†’ DB
 """
 from __future__ import annotations
 
+from app.services.brand_scope import assert_outlet_in_brand_scope
+
 import logging
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -143,6 +145,7 @@ async def create_visit(data: VisitCreate, created_by: uuid.UUID, session: AsyncS
     from app.models.notification import NotificationType
 
     customer = await get_customer(data.customer_id, session)
+    await assert_outlet_in_brand_scope(session, data.customer_id)
     employee = await get_employee(data.employee_id, session)
     await _validate_required_form(data.required_form_id, session)
 
@@ -205,6 +208,7 @@ async def create_adhoc_visit(
     Otherwise, a new visit is created with visit_type = AD_HOC, adhoc_reason, and adhoc_notes.
     """
     customer = await get_customer(data.customer_id, session)
+    await assert_outlet_in_brand_scope(session, data.customer_id)
 
     if current_user.has_global_scope:
         try:

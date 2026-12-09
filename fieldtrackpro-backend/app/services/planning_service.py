@@ -19,7 +19,6 @@ Caps (each of sales / current collection / old outstanding separately; a revisio
   sum(Team Leader targets) + sum(direct FOS targets)  <= company target
   sum(FOS targets of a team)                          <= that Team Leader's target
   sum(outlet targets of an FOS)                       <= that FOS's target
-  sum(weekly goals of an FOS)                         <= his month target
 and no level can be lowered below what is already allocated beneath it.
 
 Past months can be revised by an ADMIN only; a month closed in Monthly Snapshots is locked for everyone.
@@ -205,28 +204,13 @@ async def outlet_allocated(session, year, month, employee_id, exclude_target: Op
 
 
 # ---------------------------------------------------------------------------
-# Caps called by target_service for FOS targets, weekly goals and outlet targets
+# Caps called by target_service for FOS targets and outlet targets
 # ---------------------------------------------------------------------------
 
-async def check_fos_goal(session, actor, year: int, month: int, employee_id: uuid.UUID, week: int, new: dict) -> None:
-    """new = amounts keyed by FIELDS. Month goal: <= Team Leader target (or company for a direct FOS) and >= what the
-    FOS already allocated to outlets. Weekly goals: their sum <= the month goal."""
+async def check_fos_goal(session, actor, year: int, month: int, employee_id: uuid.UUID, new: dict) -> None:
+    """new = amounts keyed by FIELDS. The FOS's monthly goal: <= Team Leader target (or company for a direct FOS) and
+    >= what the FOS already allocated to outlets."""
     emp = await session.get(Employee, employee_id)
-    if week:
-        month_goal = (await session.execute(select(MonthlyGoal).where(
-            MonthlyGoal.period_year == year, MonthlyGoal.period_month == month,
-            MonthlyGoal.employee_id == employee_id, MonthlyGoal.week == 0))).scalar_one_or_none()
-        if month_goal is None:
-            raise BaseAPIException(status_code=422, error_code="MONTH_TARGET_FIRST",
-                                   detail="Set the FOS's monthly target before splitting it into weeks.")
-        used = {f: ZERO for f in FIELDS}
-        for g in (await session.execute(select(MonthlyGoal).where(
-                MonthlyGoal.period_year == year, MonthlyGoal.period_month == month,
-                MonthlyGoal.employee_id == employee_id, MonthlyGoal.week > 0, MonthlyGoal.week != week))).scalars():
-            for f in FIELDS:
-                used[f] += _q(getattr(g, GOAL_OF[f]))
-        _cap(new, used, _amounts(month_goal, goal=True), "Weekly", "monthly target")
-        return
     _floor(new, await outlet_allocated(session, year, month, employee_id), "The FOS's", "his outlets")
     tl_id = emp.reports_to_employee_id if emp else None
     if tl_id and tl_id not in set(await active_team_leader_ids(session)):
@@ -413,7 +397,6 @@ async def get_plan(session, user: User, year: int, month: int) -> dict[str, Any]
                                 "complete": m["set"] and not over and Decimal(r["planned"]["sales_gap"]) == 0
                                 and Decimal(r["planned"]["collection_gap"]) == 0},
             "outlets_counted": r["outlets_counted"], "shared_outlets_not_counted": r["shared_outlets_not_counted"],
-            "weeks": r["weeks"],
         }
 
     fos_rows = [fos_row(r) for r in goals["rows"] if uuid.UUID(r["employee_id"]) not in leads]

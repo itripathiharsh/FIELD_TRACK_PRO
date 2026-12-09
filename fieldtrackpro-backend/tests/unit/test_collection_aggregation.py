@@ -8,6 +8,14 @@ from app.schemas.dashboard import DashboardSummaryResponse
 from app.services.dashboard_service import get_dashboard_summary
 
 
+@pytest.fixture(autouse=True)
+def _history_view_enabled(monkeypatch):
+    """These tests cover the discontinued-brands history view, which is OFF by default (release 3.5 hides other
+    brands everywhere; see tests/test_release_3_5_hide_discontinued.py). Enable it here."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "show_discontinued_brands", True)
+
+
 @pytest.mark.asyncio
 async def test_dashboard_collection_aggregation_prevents_double_count():
     """

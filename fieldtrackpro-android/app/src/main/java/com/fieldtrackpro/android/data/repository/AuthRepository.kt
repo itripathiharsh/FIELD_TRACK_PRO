@@ -187,7 +187,7 @@ class AuthRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to request password reset (${response.code()})"))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -201,7 +201,7 @@ class AuthRepository(
                 Resource.Error(if (response.code() == 400) "Invalid or expired verification code" else com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Verification failed (${response.code()})"))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -215,7 +215,7 @@ class AuthRepository(
                 Resource.Error(if (response.code() == 400) "Invalid or expired verification code" else com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to reset password (${response.code()})"))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -242,7 +242,7 @@ class AuthRepository(
                 )
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Connection failed"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -271,7 +271,7 @@ class AuthRepository(
             tokenManager.setPasswordChangeRequired(false)
             Resource.Success(Unit)
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Connection failed"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 

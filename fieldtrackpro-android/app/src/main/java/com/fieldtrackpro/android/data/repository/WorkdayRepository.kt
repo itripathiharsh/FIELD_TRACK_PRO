@@ -140,7 +140,7 @@ class WorkdayRepository(
                     )
                 )
             } else {
-                Resource.Error(e.localizedMessage ?: "Network error starting workday")
+                Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
             }
         }
     }
@@ -250,7 +250,7 @@ class WorkdayRepository(
                     )
                 )
             } else {
-                Resource.Error(e.localizedMessage ?: "Network error ending workday")
+                Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
             }
         }
     }

@@ -178,7 +178,7 @@ class CustomerSearchController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Resource.Error("Network error: ${e.javaClass.simpleName}")
+                Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
             }
             if (gen != generation) return@launch // a newer query owns the results
             when (res) {

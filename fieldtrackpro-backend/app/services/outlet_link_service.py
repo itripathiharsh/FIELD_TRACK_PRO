@@ -414,7 +414,8 @@ async def queues(session: AsyncSession) -> dict:
     Work queues of the Outlet Mapping page.
 
       new_unreviewed  debtor LEDGERS first seen in Tally after go-live, not reviewed yet
-      missing_brand   debtor LEDGERS with no brand from Tally and no manual override (a brand is per ledger)
+      missing_brand   debtor LEDGERS whose brand no rule finds (not from the agent, the Tally group, the brand in
+                      brackets in the ledger name, the ledger's invoices or a manual override; a brand is per ledger)
       missing_code    OUTLETS (not merged, holding at least one debtor ledger) with no outlet code - the code is
                       stored on the outlet, so a saved code takes the outlet off this list
       linked_outlets  number of outlets holding more than one debtor ledger
@@ -425,6 +426,7 @@ async def queues(session: AsyncSession) -> dict:
     from app.models.area import Area
     from app.models.territory import Territory
     from app.schemas.customer import LedgerRead
+    from app.services.brand_scope import visible_outlet_clause
 
     debtor = TallyDebtorLedger.is_debtor.is_not(False)
     outlet_cols = (Customer.name, Customer.address, Customer.outlet_code, Area.name, Territory.name)
@@ -435,7 +437,7 @@ async def queues(session: AsyncSession) -> dict:
             .join(Customer, Customer.id == TallyDebtorLedger.customer_id)
             .outerjoin(Area, Area.id == Customer.area_id)
             .outerjoin(Territory, Territory.id == Customer.territory_id)
-            .where(*where)
+            .where(*where, visible_outlet_clause())
             .order_by(Customer.name, TallyDebtorLedger.name)
             .limit(5000)
         )
@@ -457,6 +459,11 @@ async def queues(session: AsyncSession) -> dict:
     new = (await session.execute(ledger_rows([debtor, TallyDebtorLedger.mapping_status == MAPPING_NEW]))).all()
     nob = (await session.execute(ledger_rows([debtor, func.coalesce(TallyDebtorLedger.brand_override, "") == "",
                                               func.coalesce(TallyDebtorLedger.brand_tally, "") == ""]))).all()
+    # 3.5: only ledgers whose brand really is unknown - the brand rules also read the Tally group ("Dharmendra (RR)"),
+    # the brand in brackets in the ledger name ("A to Z Grasthi Bhandar (RR)") and the ledger's own invoices.
+    from app.services.brand_attribution import ledgers_without_brand
+    still = {l.id for l in await ledgers_without_brand(session, [r[0] for r in nob])}
+    nob = [r for r in nob if r[0].id in still]
 
     # Outlets without an outlet code (one row per OUTLET - the code is saved on the outlet).
     has_debtor_ledger = select(TallyDebtorLedger.id).where(TallyDebtorLedger.customer_id == Customer.id, debtor).exists()
@@ -464,7 +471,8 @@ async def queues(session: AsyncSession) -> dict:
         select(Customer.id, *outlet_cols)
         .outerjoin(Area, Area.id == Customer.area_id)
         .outerjoin(Territory, Territory.id == Customer.territory_id)
-        .where(Customer.merged_into_customer_id.is_(None), func.coalesce(Customer.outlet_code, "") == "", has_debtor_ledger)
+        .where(Customer.merged_into_customer_id.is_(None), func.coalesce(Customer.outlet_code, "") == "", has_debtor_ledger,
+               visible_outlet_clause())
         .order_by(Customer.name)
         .limit(5000)
     )).all()
@@ -492,7 +500,163 @@ async def queues(session: AsyncSession) -> dict:
         select(TallyDebtorLedger.customer_id).where(debtor).group_by(TallyDebtorLedger.customer_id)
         .having(func.count() > 1).subquery()))).scalar() or 0
     return {"new_unreviewed": ledger_out(new), "missing_brand": ledger_out(nob), "missing_code": noc,
-            "linked_outlets": linked}
+            "linked_outlets": linked, "unattributed_sales": await unattributed_sales(session)}
+
+
+_WHY_ORDER = ("RULE_NOT_APPLIED", "GENERAL_SALES_LEDGER", "TWO_BRANDS_ON_SALE", "NO_SALES_LINE", "AWAITING_SALES_LINE",
+              "AWAITING_HISTORY", "RECEIPT_NO_BRANDED_INVOICE")
+_WHY_LABEL = {
+    "RULE_NOT_APPLIED": "Rule found - re-attribution pending",
+    "GENERAL_SALES_LEDGER": "Sales ledger names no brand",
+    "TWO_BRANDS_ON_SALE": "Sale booked to two brands",
+    "NO_SALES_LINE": "No sales ledger in Tally",
+    "AWAITING_SALES_LINE": "Waiting for Tally to re-send",
+    "AWAITING_HISTORY": "Older year - needs history upload",
+    "RECEIPT_NO_BRANDED_INVOICE": "Receipt settles no branded invoice",
+}
+
+
+async def unattributed_sales(session: AsyncSession) -> list[dict]:
+    """
+    Tally ledgers whose live invoices / receipts still carry NO brand after every attribution rule (the
+    "Unattributed" line of the dashboards), one row per ledger, largest amount first, each with WHY:
+
+      ledger_reason  why the customer's own ledger gives no brand (person-named group, no brand set)
+      reasons        per cause - the sales ledger it was booked to names no brand, two brands, no sales line, its
+                     sales line not received from Tally yet (current year: automatic; older year: needs the client
+                     agent's history upload), a rule that applies at the next re-attribution, receipts that settle
+                     no invoice of one brand - with counts and amounts
+      action         SET_BRAND (only the client can say the brand: set it here, or book the sales to the brand's
+                     ledger in Tally), WAIT (Tally will send what is missing), REATTRIBUTE (run re-attribution)
+
+    Rows disappear as soon as the records get a brand. Outlets hidden by the brand scope are not listed.
+    """
+    from datetime import date as _date
+
+    from app.models.area import Area
+    from app.models.invoice import Invoice, InvoiceSource
+    from app.models.payment import Payment, PaymentBrandAllocation, PaymentSource
+    from app.models.territory import Territory
+    from app.schemas.customer import LedgerRead
+    from app.services.brand_attribution import WHY_RECEIPT, BrandContext, explain_invoice, ledger_reason, sale_ledger_names
+    from app.services.brand_scope import visible_outlet_clause
+
+    no_brand = func.coalesce(func.trim(Invoice.brand), "") == ""
+    inv_rows = (await session.execute(
+        select(Invoice.tally_debtor_ledger_id, Invoice.invoice_date, Invoice.amount, Invoice.tally_sales_ledger,
+               Invoice.tally_voucher_type, Invoice.company_guid)
+        .join(Customer, Customer.id == Invoice.customer_id)
+        .where(Invoice.source == InvoiceSource.TALLY, Invoice.tally_retired_at.is_(None), no_brand,
+               Invoice.tally_debtor_ledger_id.is_not(None), visible_outlet_clause())
+    )).all()
+    branded = select(PaymentBrandAllocation.id).where(
+        PaymentBrandAllocation.payment_id == Payment.id, func.coalesce(func.trim(PaymentBrandAllocation.brand), "") != ""
+    ).exists()
+    rec_rows = (await session.execute(
+        select(Payment.tally_debtor_ledger_id, func.count(Payment.id), func.coalesce(func.sum(Payment.amount), 0),
+               func.min(Payment.payment_date), func.max(Payment.payment_date))
+        .join(Customer, Customer.id == Payment.customer_id)
+        .where(Payment.source == PaymentSource.TALLY, Payment.tally_retired_at.is_(None), ~branded,
+               Payment.tally_debtor_ledger_id.is_not(None), visible_outlet_clause())
+        .group_by(Payment.tally_debtor_ledger_id)
+    )).all()
+    ledger_ids = {r[0] for r in inv_rows} | {r[0] for r in rec_rows}
+    if not ledger_ids:
+        return []
+
+    outlet_cols = (Customer.name, Customer.address, Customer.outlet_code, Area.name, Territory.name)
+    ledgers = {
+        l.id: (l, rest)
+        for l, *rest in (await session.execute(
+            select(TallyDebtorLedger, *outlet_cols)
+            .join(Customer, Customer.id == TallyDebtorLedger.customer_id)
+            .outerjoin(Area, Area.id == Customer.area_id)
+            .outerjoin(Territory, Territory.id == Customer.territory_id)
+            .where(TallyDebtorLedger.id.in_(ledger_ids))
+        )).all()
+    }
+    from app.services.report_filters import ist_now
+
+    ctx = await BrandContext.load(session)
+    today = ist_now().date()  # the financial year turns at midnight IST, not server (UTC) time
+    fy_start = _date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+
+    rows: dict = {}
+
+    def row(lid):
+        if lid not in rows:
+            rows[lid] = {"invoices": 0, "amount": Decimal("0"), "receipts": 0, "receipt_amount": Decimal("0"),
+                         "first_date": None, "last_date": None, "why": {}, "sales_ledgers": {}}
+        return rows[lid]
+
+    def widen(r, lo, hi):
+        r["first_date"] = lo if r["first_date"] is None or (lo and lo < r["first_date"]) else r["first_date"]
+        r["last_date"] = hi if r["last_date"] is None or (hi and hi > r["last_date"]) else r["last_date"]
+
+    def add_why(r, code, text, n, amount):
+        w = r["why"].setdefault(code, {"code": code, "label": _WHY_LABEL[code], "detail": text, "count": 0,
+                                       "amount": Decimal("0"), "details": set()})
+        w["count"] += n
+        w["amount"] += Decimal(amount or 0)
+        w["details"].add(text)
+
+    for lid, d, amount, sale, vtype, cguid in inv_rows:
+        if lid not in ledgers:
+            continue
+        r = row(lid)
+        r["invoices"] += 1
+        r["amount"] += Decimal(amount or 0)
+        widen(r, d, d)
+        code, text = explain_invoice(ctx, ledgers[lid][0], sales_ledger=sale, voucher_type=vtype, company_guid=cguid,
+                                     invoice_date=d, current_fy_start=fy_start)
+        add_why(r, code, text, 1, amount)
+        for n in sale_ledger_names(sale):
+            r["sales_ledgers"][n] = r["sales_ledgers"].get(n, 0) + 1
+
+    for lid, n, amount, lo, hi in rec_rows:
+        if lid not in ledgers:
+            continue
+        r = row(lid)
+        r["receipts"] += n
+        r["receipt_amount"] += Decimal(amount or 0)
+        widen(r, lo, hi)
+        add_why(r, WHY_RECEIPT, "Receipts take the brand of the invoices they settle; these settle no invoice that has "
+                "one brand, so they get a brand together with those invoices.", n, amount)
+
+    out = []
+    for lid, r in rows.items():
+        led, (c_name, c_addr, c_code, a_name, t_name) = ledgers[lid]
+        why = sorted(r["why"].values(), key=lambda w: _WHY_ORDER.index(w["code"]))
+        codes = {w["code"] for w in why}
+        if codes & {"GENERAL_SALES_LEDGER", "TWO_BRANDS_ON_SALE", "NO_SALES_LINE"} or codes == {"RECEIPT_NO_BRANDED_INVOICE"}:
+            action = "SET_BRAND"
+        elif "RULE_NOT_APPLIED" in codes:
+            action = "REATTRIBUTE"
+        else:
+            action = "WAIT"
+        out.append({
+            **LedgerRead.from_model(led).model_dump(mode="json"),
+            "customer_id": str(led.customer_id),
+            "outlet_name": c_name,
+            "outlet_address": (c_addr or "").strip() or None,
+            "outlet_code": (c_code or "").strip() or None,
+            "area_name": a_name,
+            "territory_name": t_name,
+            "invoices": r["invoices"],
+            "amount": str(r["amount"].quantize(Decimal("0.01"))),
+            "receipts": r["receipts"],
+            "receipt_amount": str(r["receipt_amount"].quantize(Decimal("0.01"))),
+            "first_date": r["first_date"].isoformat() if r["first_date"] else None,
+            "last_date": r["last_date"].isoformat() if r["last_date"] else None,
+            "ledger_reason": ledger_reason(ctx, led),
+            "reasons": [{"code": w["code"], "label": w["label"],
+                         "detail": w["detail"] if len(w["details"]) == 1 else " / ".join(sorted(w["details"])[:3]),
+                         "count": w["count"], "amount": str(w["amount"].quantize(Decimal("0.01")))} for w in why],
+            "sales_ledgers": [n for n, _ in sorted(r["sales_ledgers"].items(), key=lambda kv: -kv[1])[:5]],
+            "action": action,
+        })
+    out.sort(key=lambda x: -(Decimal(x["amount"]) + Decimal(x["receipt_amount"])))
+    return out[:5000]
 
 
 async def event_read(session: AsyncSession, ev: OutletLinkEvent) -> dict:

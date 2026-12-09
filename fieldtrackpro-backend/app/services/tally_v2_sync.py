@@ -609,13 +609,44 @@ async def _upsert_invoice(session, v: VoucherItem, p: LinePlan, cust: Customer, 
         inv.tally_bill_name = raised
     inv.tally_voucher_guid = v.guid
     inv.tally_voucher_type = v.voucher_type[:100]
+    from app.services.brand_attribution import sales_ledger_text
+    inv.tally_sales_ledger = sales_ledger_text(v.counter_lines)  # 3.5: Tally's brand of the sale ('' = none)
     inv.tally_alter_id = v.alter_id
     inv.narration = v.narration
     inv.tally_retired_at = None
     inv.tally_retired_reason = None
     await session.flush()
     await relink_receipts_for_invoice(session, inv)  # receipts that reached FieldTrack before this invoice
+    await brand_settling_receipts(session, inv)  # 3.5: receipts stored before this invoice had its brand
     return created
+
+
+async def brand_settling_receipts(session: AsyncSession, inv: Invoice) -> int:
+    """3.5: Tally receipts that settle this invoice and still carry no brand take the one brand of the invoices they
+    settle, as soon as this invoice has one (e.g. the invoice was branded by the sales-ledger refresh after its
+    receipt was stored). A receipt that already has a brand allocation is never touched. Returns receipts branded."""
+    if not (inv.brand or "").strip():
+        return 0
+    from app.models.payment_invoice_allocation import PaymentInvoiceAllocation
+    from app.services.brand_attribution import settled_invoice_brand
+
+    has_brand = select(PaymentBrandAllocation.id).where(PaymentBrandAllocation.payment_id == Payment.id).exists()
+    pays = (await session.execute(
+        select(Payment).join(PaymentInvoiceAllocation, PaymentInvoiceAllocation.payment_id == Payment.id)
+        .where(PaymentInvoiceAllocation.invoice_id == inv.id, Payment.source == PaymentSource.TALLY,
+               Payment.tally_retired_at.is_(None), ~has_brand)
+        .distinct()
+    )).scalars().all()
+    n = 0
+    for pay in pays:
+        brand, brand_id = await _brand(session, await settled_invoice_brand(session, pay.id))
+        if brand:
+            session.add(PaymentBrandAllocation(payment_id=pay.id, brand=brand, brand_id=brand_id,
+                                               allocated_amount=pay.amount))
+            n += 1
+    if n:
+        await session.flush()
+    return n
 
 
 async def _upsert_payment(session, v: VoucherItem, p: LinePlan, cust: Customer, uid, now, st: _Stats,
@@ -661,10 +692,15 @@ async def _upsert_payment(session, v: VoucherItem, p: LinePlan, cust: Customer, 
     if pay.source == PaymentSource.TALLY:
         brand, brand_id = await _brand(session, p.brand)
         await session.execute(delete(PaymentBrandAllocation).where(PaymentBrandAllocation.payment_id == pay.id))
+        await _apply_receipt_bills(session, pay, cust.id, p.bills, st, ledger_id)
+        if not brand:
+            # 3.5: a receipt from a person-named group takes the one brand of the invoices it settles.
+            from app.services.brand_attribution import settled_invoice_brand
+            await session.flush()  # the links just added (sessions here do not autoflush)
+            brand, brand_id = await _brand(session, await settled_invoice_brand(session, pay.id))
         if brand:
             session.add(PaymentBrandAllocation(payment_id=pay.id, brand=brand, brand_id=brand_id,
                                                allocated_amount=amount))
-        await _apply_receipt_bills(session, pay, cust.id, p.bills, st, ledger_id)
     return created
 
 
@@ -729,6 +765,9 @@ async def _index_voucher(session, v: VoucherItem, company_guid: Optional[str]) -
     await session.execute(stmt)
 
 
+from app.services.brand_attribution import sales_ledger_text  # noqa: E402  (pure helper, no import cycle)
+
+
 async def _sync_one_voucher(session, v: VoucherItem, resolver: CustomerResolver, uid, now, st: _Stats,
                             company_guid: Optional[str] = None, brand_ctx=None, company_ctx=None) -> None:
     stored = await _stored_alter_id(session, v.guid)
@@ -756,8 +795,11 @@ async def _sync_one_voucher(session, v: VoucherItem, resolver: CustomerResolver,
         # 3.5: ONE attribution rule for sync and history (services/brand_attribution.py): company, voucher type,
         # admin override, confirmed group, the agent's ledger brand, then a brand named by the ledger group.
         if brand_ctx is not None:
+            # 3.5: an invoice also carries the brand sales ledger it was booked to ("Sales VU"); a receipt's
+            # counter lines are bank / cash, so it is decided by its ledger only.
+            sale = sales_ledger_text(v.counter_lines) if p.kind == KIND_INVOICE else None
             p.brand = brand_ctx.decide_for_ledger(led, voucher_type=v.voucher_type, line_brand=p.brand,
-                                                  company_guid=company_guid).brand or p.brand
+                                                  company_guid=company_guid, sales_ledger=sale).brand or p.brand
         elif p.brand is None and led is not None and led.effective_brand:
             p.brand = led.effective_brand
         if p.kind == KIND_INVOICE:
@@ -1367,5 +1409,27 @@ async def reconcile(agent: SyncAgent, batch, session: AsyncSession) -> dict:
                                              TallyVoucherIndex.voucher_date >= batch.window_from,
                                              TallyVoucherIndex.voucher_date <= batch.window_to))).all()]
     extra = sorted(g for g in in_window if g not in listed)
+    refresh = await _sales_ledger_refresh(session, listed, set(missing) | set(stale))
     return {"batch_id": batch.batch_id, "window_from": batch.window_from, "window_to": batch.window_to,
-            "listed": len(listed), "held_in_window": len(in_window), "missing": missing, "stale": stale, "extra": extra}
+            "listed": len(listed), "held_in_window": len(in_window), "missing": missing,
+            "stale": sorted(set(stale) | set(refresh)), "extra": extra, "refresh": len(refresh)}
+
+
+async def _sales_ledger_refresh(session: AsyncSession, listed: dict, already: set) -> list[str]:
+    """3.5: live Tally invoices of this window stored before FieldTrack read their sales ledger (the brand Tally
+    states on the sale). They are answered as "stale", so the agent re-reads them from Tally and re-sends them
+    (idempotent upserts of the same AlterID); once stored, tally_sales_ledger is set ('' when the voucher has no such
+    line) and they are never asked again. Capped per window."""
+    from app.config import settings
+
+    cap = int(settings.tally_sales_ledger_refresh_per_window or 0)
+    if not settings.tally_sales_ledger_refresh_enabled or cap <= 0 or not listed:
+        return []
+    keys = [g for g in listed if g not in already]
+    found: set[str] = set()
+    for i in range(0, len(keys), 5000):
+        found.update(g for (g,) in (await session.execute(
+            select(Invoice.tally_voucher_guid).where(
+                Invoice.tally_voucher_guid.in_(keys[i:i + 5000]), Invoice.source == InvoiceSource.TALLY,
+                Invoice.tally_retired_at.is_(None), Invoice.tally_sales_ledger.is_(None)).distinct())).all())
+    return sorted(found)[:cap]

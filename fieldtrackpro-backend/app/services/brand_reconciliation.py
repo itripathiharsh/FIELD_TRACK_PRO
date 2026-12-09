@@ -74,6 +74,8 @@ async def brand_filter_options(session: AsyncSession, include_inactive: bool = F
     counts: dict[str, int] = defaultdict(int)
     for raw, n in list(inv.items()) + list(pay.items()):
         counts[normalize_brand_name(_canon(raw) or UNATTRIBUTED_BRAND)] += int(n)
+    from app.services.brand_scope import history_allowed
+    include_inactive = history_allowed(include_inactive)
     q = select(Brand) if include_inactive else select(Brand).where(Brand.is_active.is_(True))
     master = (await session.execute(q)).scalars().all()
     # 3.5: with discontinued brands included (history view), they are offered too - only when they hold records.
@@ -150,13 +152,14 @@ async def brand_reconciliation(session: AsyncSession) -> dict:
 
     # Records Tally sends WITHOUT a brand, grouped by the ledger's parent group (and its sales voucher types).
     groups: dict[str, dict] = {}
-    unbranded = (await session.execute(
-        select(TallyDebtorLedger.id, TallyDebtorLedger.parent_group)
+    from app.services.brand_attribution import ledgers_without_brand
+    unbranded = await ledgers_without_brand(session, list((await session.execute(
+        select(TallyDebtorLedger)
         .where(TallyDebtorLedger.is_debtor.is_(True),
                func.coalesce(func.trim(TallyDebtorLedger.brand_override), "") == "",
                func.coalesce(func.trim(TallyDebtorLedger.brand_tally), "") == "")
-    )).all()
-    led_group = {lid: (pg or "(no group)") for lid, pg in unbranded}
+    )).scalars().all()))
+    led_group = {l.id: (l.parent_group or "(no group)") for l in unbranded}
     for pg in led_group.values():
         g = groups.setdefault(pg, {"group": pg, "ledgers": 0, "invoices": 0, "invoice_amount": ZERO,
                                    "voucher_types": set()})

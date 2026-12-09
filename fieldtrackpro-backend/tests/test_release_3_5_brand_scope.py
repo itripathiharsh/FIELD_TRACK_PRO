@@ -32,6 +32,14 @@ from app.services.report_service import ReportService as RS
 from app.services.tally_sync_service import _get_system_user_id
 from tests.conftest import requires_db
 
+
+@pytest.fixture(autouse=True)
+def _history_view_enabled(monkeypatch):
+    """These tests cover the discontinued-brands history view, which is OFF by default (release 3.5 hides other
+    brands everywhere; see tests/test_release_3_5_hide_discontinued.py). Enable it here."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "show_discontinued_brands", True)
+
 D = Decimal
 M = "2024-01"
 

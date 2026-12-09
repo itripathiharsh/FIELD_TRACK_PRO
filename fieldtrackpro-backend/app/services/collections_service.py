@@ -103,6 +103,8 @@ async def get_collections_overview(
     today = today or ist_now().date()
     has_period = start_date is not None or end_date is not None
 
+    from app.services.brand_scope import visible_outlet_clause
+
     # 1. Resolve the matching outlet set via cheap, indexable filters only.
     customer_stmt = (
         select(
@@ -112,7 +114,8 @@ async def get_collections_overview(
         .outerjoin(Territory, Territory.id == Customer.territory_id)
         .outerjoin(Area, Area.id == Customer.area_id)
         # A Tally ledger that is not a debtor (bank, supplier, expense) is not an outlet.
-        .where(Customer.tally_is_debtor.is_not(False), Customer.merged_into_customer_id.is_(None))
+        .where(Customer.tally_is_debtor.is_not(False), Customer.merged_into_customer_id.is_(None),
+               visible_outlet_clause())
     )
     if search:
         like = like_pattern(search)

@@ -22,7 +22,7 @@ class CollectionRepository(private val collectionApi: CollectionApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to load outlet account (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -35,7 +35,7 @@ class CollectionRepository(private val collectionApi: CollectionApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to load invoice history (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -53,7 +53,7 @@ class CollectionRepository(private val collectionApi: CollectionApi) {
                 )
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -87,7 +87,7 @@ class CollectionRepository(private val collectionApi: CollectionApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to get proof URL (${response.code()})"))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 }

@@ -19,7 +19,7 @@ class RequirementRepository(private val requirementApi: RequirementApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to load categories (${response.code()})"))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -87,7 +87,7 @@ class RequirementRepository(private val requirementApi: RequirementApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to load form (${response.code()})"))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 }

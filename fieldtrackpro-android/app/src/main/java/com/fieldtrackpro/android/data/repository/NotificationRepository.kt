@@ -14,7 +14,7 @@ class NotificationRepository(private val notificationApi: NotificationApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to load notifications (${response.code()})"))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -27,7 +27,7 @@ class NotificationRepository(private val notificationApi: NotificationApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to mark as read (${response.code()})"))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 }

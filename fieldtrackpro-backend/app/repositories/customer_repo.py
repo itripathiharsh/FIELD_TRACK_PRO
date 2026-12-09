@@ -16,6 +16,7 @@ from app.models.employee_customer_assignment import EmployeeCustomerAssignment
 from app.core.datetime_utils import get_ist_today_range
 from app.models.visit import Visit, VisitStatus, VisitType
 from app.repositories.base import BaseRepository
+from app.services.brand_scope import visible_outlet_clause
 
 
 def _escape_like_pattern(search: str) -> str:
@@ -83,7 +84,7 @@ class CustomerRepository(BaseRepository[Customer]):
         search: str | None = None,
         include_merged: bool = False,
     ) -> tuple[list[Customer], int]:
-        filters = [OUTLET_CLAUSE_WITH_MERGED if include_merged else OUTLET_CLAUSE]
+        filters = [OUTLET_CLAUSE_WITH_MERGED if include_merged else OUTLET_CLAUSE, visible_outlet_clause()]
         if territory_id:
             filters.append(Customer.territory_id == territory_id)
         if area_id:
@@ -171,7 +172,7 @@ class CustomerRepository(BaseRepository[Customer]):
         caller redacts contact/financial fields for out-of-scope rows.
         """
         scope = self.employee_scope_clause(employee_id, home_territory_id)
-        filters = [OUTLET_CLAUSE]
+        filters = [OUTLET_CLAUSE, visible_outlet_clause()]
         if territory_id:
             filters.append(Customer.territory_id == territory_id)
         if area_id:
@@ -218,7 +219,8 @@ class CustomerRepository(BaseRepository[Customer]):
         area_id: uuid.UUID | None = None,
         home_territory_id: uuid.UUID | None = None,
     ) -> list[Customer]:
-        filters = [Customer.location.is_not(None), OUTLET_CLAUSE, self.employee_scope_clause(employee_id, home_territory_id)]
+        filters = [Customer.location.is_not(None), OUTLET_CLAUSE, visible_outlet_clause(),
+                   self.employee_scope_clause(employee_id, home_territory_id)]
         if territory_id is not None:
             filters.append(Customer.territory_id == territory_id)
         if area_id is not None:
@@ -250,7 +252,7 @@ class CustomerRepository(BaseRepository[Customer]):
         Returns active customer records that possess non-null geographic locations
         for lightweight map rendering (WEB-CUST-002).
         """
-        filters = [Customer.location.is_not(None), OUTLET_CLAUSE]
+        filters = [Customer.location.is_not(None), OUTLET_CLAUSE, visible_outlet_clause()]
         if territory_id is not None:
             filters.append(Customer.territory_id == territory_id)
         if area_id is not None:

@@ -427,7 +427,8 @@ async def export_visits_detailed(
 async def _periods_read(session, only_with_data: bool, include_inactive_brands: bool = False) -> list[MonthlyPeriodRead]:
     periods = await period_service.ensure_monthly_periods_synced(session, only_with_data=only_with_data)
     out = await _periods_rows(periods)
-    from app.services.brand_scope import month_flows
+    from app.services.brand_scope import history_allowed, month_flows
+    include_inactive_brands = history_allowed(include_inactive_brands)
     flows = await month_flows(session, include_inactive_brands)
     for r in out:
         s_amt, c_amt = flows.get((r.period_year, r.period_month), (None, None))

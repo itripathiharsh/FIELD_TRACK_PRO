@@ -122,7 +122,9 @@ def _gkey(col=None):
 
 
 def _visible():
-    return and_(Customer.tally_is_debtor.is_not(False), Customer.merged_into_customer_id.is_(None))
+    from app.services.brand_scope import visible_outlet_clause
+    return and_(Customer.tally_is_debtor.is_not(False), Customer.merged_into_customer_id.is_(None),
+                visible_outlet_clause())
 
 
 def _filters(assignment: str, status: Optional[str], employee_id: Optional[uuid.UUID], group: Optional[str], search: Optional[str]):

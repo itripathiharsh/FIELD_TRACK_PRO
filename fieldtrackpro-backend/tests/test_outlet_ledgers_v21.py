@@ -112,7 +112,7 @@ async def test_migration_head_backfill_and_downgrade_guard():
                                                                                           "a7f1r5t10c4t", "c8e0g3p5d1x2", "d9h2k6s8f4z3",
                                                                                           # 3.3 / 3.4 / 3.5 additive heads
                                                                                           "e1k3m7p9q2a5", "f4r7c2m9k1a6", "g5b1r2a3t4t5",
-                                                                                          "g6c1o2m3p4a5", "g7t1a2r3g4e5", "g8g1o2a3l4s5", "g9h1i2e3r4a5", "gA1d2a3s4h5b")
+                                                                                          "g6c1o2m3p4a5", "g7t1a2r3g4e5", "g8g1o2a3l4s5", "g9h1i2e3r4a5", "gA1d2a3s4h5b", "gB1s2a3l4e5s")
         # The migration's 1:1 backfill gives every customer holding a Tally GUID its ledger (idempotent);
         # customers created later by the v1 sync get theirs lazily on the first v2 touch.
         await s.execute(text(mig.BACKFILL_LEDGERS_SQL))
@@ -147,7 +147,11 @@ async def test_migration_head_backfill_and_downgrade_guard():
 
 @requires_db
 @pytest.mark.asyncio
-async def test_linked_shop_sync_position_history_and_customers_api(env):
+async def test_linked_shop_sync_position_history_and_customers_api(env, monkeypatch):
+    # This shop's ledgers are Oppo / Philips (discontinued in 3.5, so hidden by default); the test is about ledger
+    # linking, so it runs with the history view on (see tests/test_release_3_5_hide_discontinued.py for hiding).
+    from app.config import settings
+    monkeypatch.setattr(settings, "show_discontinued_brands", True)
     t = env["tag"]
     led, a, b = await _shop(env)
     assert a.customer_id != b.customer_id and a.is_primary and b.is_primary

@@ -233,10 +233,9 @@ async def test_caps_at_every_level(h, present):
     # Vikas's target cannot be cut below what he allocated
     r = await c.put(f"/api/v1/targets/team-leaders/{h['vikas']}", json=lvl(50 * L, 40 * L, 20 * L), headers=adm)
     assert r.status_code == 422 and code(r) == "BELOW_ALLOCATED"
-    # weekly goals cannot exceed the month
-    r = await c.post("/api/v1/targets/goals", headers=vk, json={"goals": [
-        goal(h, "rahul", 15 * L, week=1), goal(h, "rahul", 11 * L, week=2)]})
-    assert r.status_code == 422
+    # targets are monthly only: a weekly target is refused
+    r = await c.post("/api/v1/targets/goals", headers=vk, json={"goals": [goal(h, "rahul", 15 * L, week=1)]})
+    assert r.status_code == 422 and code(r) == "MONTHLY_TARGETS_ONLY"
     # 3. Rahul's outlets cannot exceed his 25 L, separately for sales / current / old collection
     r = await c.post("/api/v1/targets", headers=rh, json=outlet(h, "rahul", "O1", 25 * L + 1))
     assert r.status_code == 422 and code(r) == "EXCEEDS_ASSIGNED_TARGET"

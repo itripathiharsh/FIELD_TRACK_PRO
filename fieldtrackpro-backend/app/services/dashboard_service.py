@@ -330,7 +330,7 @@ async def get_dashboard_summary(
         as_of_date=bi_data.as_of_date,
         applied_brands=requested_brands or [],
         brand_scope="all" if scope.include_inactive else "active",
-        hidden_brands=[] if scope.include_inactive else list(scope.inactive),
+        hidden_brands=scope.hidden_names,
         applied_periods=months or [],
         applied_employee_ids=[str(i) for i in emp_ids or []],
         ageing_bucket=bi_data.ageing_bucket,

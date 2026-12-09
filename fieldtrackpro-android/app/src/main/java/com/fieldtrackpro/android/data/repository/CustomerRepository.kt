@@ -51,7 +51,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch customers (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -67,7 +67,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Customer not found (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -89,7 +89,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(message, response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -105,7 +105,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch location proposals (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -123,7 +123,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(message, response.code(), errorCode = parseErrorCode(errorBody))
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -139,7 +139,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch requirements (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -158,7 +158,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to create requirement (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -174,7 +174,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch brands (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -200,7 +200,7 @@ class CustomerRepository(private val customerApi: CustomerApi) {
                 Resource.Error(message, response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 

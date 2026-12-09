@@ -52,8 +52,9 @@ fun buildConfigString(value: String): String =
 // landing-page debug build.)
 // 7 / 1.4.0: accuracy-aware check-in, camera/GPS/outlet-photo/payment fixes, media previews, admin check-in verification.
 // 8 / 1.5.0: check-out reminders (WorkManager), check-out anywhere, background photo uploads with retry/progress.
-val appVersionCode = 8
-val appVersionName = "1.5.0"
+// 9 / 1.6.0: release 3.5 - monthly targets and outlet planning, plain network-error messages (no server details).
+val appVersionCode = 9
+val appVersionName = "1.6.0"
 
 val releaseStoreFile = configValue("RELEASE_STORE_FILE")
 val releaseStorePassword = configValue("RELEASE_STORE_PASSWORD")

@@ -63,7 +63,7 @@ class VisitRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch visits (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -86,7 +86,7 @@ class VisitRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch today's visits (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -113,7 +113,7 @@ class VisitRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to initiate ad-hoc visit (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -134,7 +134,7 @@ class VisitRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to search customers (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -147,7 +147,7 @@ class VisitRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Visit not found (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -161,7 +161,7 @@ class VisitRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch dashboard summary (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -175,7 +175,7 @@ class VisitRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch my day dashboard (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -363,7 +363,7 @@ class VisitRepository(
                 Resource.Error(com.fieldtrackpro.android.data.remote.HttpErrors.message(response.code(), "Failed to fetch geo logs (${response.code()})"), response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 

@@ -20,6 +20,7 @@ from app.models.employee_area_assignment import EmployeeAreaAssignment
 from app.models.employee_customer_assignment import EmployeeCustomerAssignment
 from app.models.visit import Visit, VisitStatus, VisitType
 from app.repositories.base import BaseRepository
+from app.services.brand_scope import visible_outlet_clause
 
 
 def visit_in_scope_clause():
@@ -123,6 +124,11 @@ class VisitRepository(BaseRepository[Visit]):
             .outerjoin(Employee, Employee.id == Visit.employee_id)
         )
 
+        # Release 3.5: visits of an outlet that belongs only to discontinued brands are shown nowhere.
+        visible = visible_outlet_clause(Visit.customer_id)
+        stmt = stmt.where(visible)
+        count_stmt = count_stmt.where(visible)
+
         if employee_id:
             stmt = stmt.where(Visit.employee_id == employee_id)
             count_stmt = count_stmt.where(Visit.employee_id == employee_id)
@@ -215,7 +221,7 @@ class VisitRepository(BaseRepository[Visit]):
                 selectinload(Visit.customer).selectinload(Customer.territory),
                 selectinload(Visit.customer).selectinload(Customer.area)
             )
-            .where(Visit.employee_id == employee_id)
+            .where(Visit.employee_id == employee_id, visible_outlet_clause(Visit.customer_id))
             .where(Visit.scheduled_at >= date_start)
             .where(Visit.scheduled_at < date_end)
             .order_by(Visit.scheduled_at)

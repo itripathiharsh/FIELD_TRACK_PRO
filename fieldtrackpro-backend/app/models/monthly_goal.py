@@ -1,12 +1,11 @@
 """
-Monthly / weekly goals per field officer (release 3.5): the top-down number an ADMIN or Team Leader sets, which the
+Monthly goals per field officer (release 3.5): the top-down number an ADMIN or Team Leader sets, which the
 FOS plans towards with outlet-wise targets (monthly_targets).
 
-  week = 0      the goal for the whole month
-  week = 1..5   the goal for that week of the month: days 1-7, 8-14, 15-21, 22-28, 29-end (calendar weeks of the
-                month, so every day belongs to exactly one week and the weeks add up to the month)
+Targets are MONTHLY only: ``week`` is always 0 (the column is kept from the first 3.5 build; the service refuses
+any other value).
 
-One row per (month, FOS, week) - unique index. Achievement is never stored (services/target_service.py).
+One row per (month, FOS) - unique index (period, FOS, week). Achievement is never stored (services/target_service.py).
 """
 from __future__ import annotations
 

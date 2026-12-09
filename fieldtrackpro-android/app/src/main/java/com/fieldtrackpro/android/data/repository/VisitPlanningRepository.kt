@@ -37,7 +37,7 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
                 Resource.Error(errorMsg, response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -51,7 +51,7 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
                 Resource.Error(errorMsg, response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -65,7 +65,7 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
                 Resource.Error(errorMsg, response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -79,7 +79,7 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
                 Resource.Error(errorMsg, response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -93,7 +93,7 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
                 Resource.Error(errorMsg, response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -104,7 +104,7 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
             if (response.isSuccessful && response.body() != null) Resource.Success(response.body()!!)
             else Resource.Error("Failed to load targets (${response.code()})", response.code())
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 
@@ -127,28 +127,28 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
         val r = visitPlanningApi.getMyTargetPlan(ym(year, month))
         if (r.isSuccessful && r.body() != null) Resource.Success(r.body()!!) else errorOf(r, "load your target")
     } catch (e: Exception) {
-        Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+        Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
     }
 
     suspend fun getMyOutletTargets(year: Int, month: Int): Resource<com.fieldtrackpro.android.data.model.OutletTargetListDto> = try {
         val r = visitPlanningApi.getMyOutletTargets(ym(year, month))
         if (r.isSuccessful && r.body() != null) Resource.Success(r.body()!!) else errorOf(r, "load your outlet targets")
     } catch (e: Exception) {
-        Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+        Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
     }
 
     suspend fun suggestOutlets(employeeId: String, year: Int, month: Int): Resource<List<com.fieldtrackpro.android.data.model.SuggestedOutletDto>> = try {
         val r = visitPlanningApi.suggestOutlets(employeeId, ym(year, month))
         if (r.isSuccessful && r.body() != null) Resource.Success(r.body()!!) else errorOf(r, "load your outlets")
     } catch (e: Exception) {
-        Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+        Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
     }
 
     suspend fun saveOutletTargets(rows: List<com.fieldtrackpro.android.data.model.OutletTargetInputDto>): Resource<Int> = try {
         val r = visitPlanningApi.saveOutletTargets(com.fieldtrackpro.android.data.model.OutletTargetBulkRequest(rows))
         if (r.isSuccessful) Resource.Success(r.body()?.saved ?: rows.size) else errorOf(r, "save your outlet targets")
     } catch (e: Exception) {
-        Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+        Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
     }
 
     /** One outlet's target (create or update). The server's refusal message is returned as-is. */
@@ -156,14 +156,14 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
         val r = visitPlanningApi.saveOutletTarget(row)
         if (r.isSuccessful) Resource.Success(r.body()?.id) else errorOf(r, "save the outlet target")
     } catch (e: Exception) {
-        Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+        Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
     }
 
     suspend fun deleteOutletTarget(id: String): Resource<Unit> = try {
         val r = visitPlanningApi.deleteOutletTarget(id)
         if (r.isSuccessful) Resource.Success(Unit) else errorOf(r, "remove the outlet target")
     } catch (e: Exception) {
-        Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+        Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
     }
 
     suspend fun getMyMonthAnalytics(year: Int? = null, month: Int? = null): Resource<EmployeeMonthlyAnalyticsDto> {
@@ -176,7 +176,7 @@ class VisitPlanningRepository(private val visitPlanningApi: VisitPlanningApi) {
                 Resource.Error(errorMsg, response.code())
             }
         } catch (e: Exception) {
-            Resource.Error("Network error: ${e.localizedMessage ?: "Unable to connect"}")
+            Resource.Error(com.fieldtrackpro.android.data.remote.NetworkErrors.friendly(e))
         }
     }
 }

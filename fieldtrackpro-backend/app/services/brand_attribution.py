@@ -11,6 +11,9 @@ Precedence (first match wins). Only the brand LABEL is decided here; amounts, da
   1. COMPANY        the Tally company is restricted to one brand (SGRG Technologies -> RR, see tally_companies)
   2. VOUCHER_TYPE   an active tally_brand_rules row for the voucher type ("RR Sales" -> RR, "Singer Sales" -> Singer).
                     Tally states the brand on the transaction itself, so it beats any ledger-level guess.
+  2b. SALES_LEDGER  the brand sales ledger the sale was booked to ("Sales VU", "USHA SALES", "Oppo Sales"), read from
+                    the voucher's own ledger lines (invoices.tally_sales_ledger) and that ledger's group. Exactly ONE
+                    brand among those lines decides; a sale booked to two brands' ledgers decides nothing here.
   3. OVERRIDE       the admin's brand for the ledger (tally_debtor_ledgers.brand_override)
   4. LEDGER_GROUP   an active tally_brand_rules row for the ledger's parent group (only ever created by an admin
                     after the client confirms a group, e.g. a person-named group)
@@ -18,6 +21,11 @@ Precedence (first match wins). Only the brand LABEL is decided here; amounts, da
   6. GROUP_NAME     the ledger's parent group names exactly ONE known brand as a word ("Dharmendra (RR)",
                     "Yogesh Shrivastav Singer"). Fills the gap left by agents that do not know a brand yet.
                     A group naming two different brands is ambiguous and decides nothing.
+  6b. LEDGER_NAME   the ledger's own name carries exactly ONE brand in brackets, the accountant's suffix for a brand
+                    ledger ("A to Z Grasthi Bhandar (RR)", "Shop [ZBR]"). Only bracketed words count, so a shop
+                    called "Usha Traders" is never read as USHA.
+  Receipts only: SETTLED_INVOICES - when the rules above decide nothing for a receipt, the brand of the invoices it
+                    settles (Tally's bill-wise allocation), when they all carry the same one brand.
   7. (none)         Unattributed. Person-named groups such as "Sandeep Jha" stay here until the client confirms them.
 
 A run never removes a brand: when the rules decide nothing, the stored brand is kept.
@@ -54,11 +62,37 @@ ZERO = Decimal("0.00")
 
 SRC_COMPANY = "COMPANY"
 SRC_VOUCHER_TYPE = "VOUCHER_TYPE"
+SRC_SALES_LEDGER = "SALES_LEDGER"
 SRC_OVERRIDE = "OVERRIDE"
 SRC_LEDGER_GROUP = "LEDGER_GROUP"
 SRC_TALLY_LEDGER = "TALLY_LEDGER"
 SRC_GROUP_NAME = "GROUP_NAME"
+SRC_LEDGER_NAME = "LEDGER_NAME"
+SRC_SETTLED = "SETTLED_INVOICES"
 SRC_NONE = "UNATTRIBUTED"
+
+SALES_LEDGER_SEP = "; "
+#: Counter-ledger classes that are money movements, never the thing sold.
+_MONEY_CLASSES = {"CASH", "BANK"}
+
+
+def sales_ledger_text(counter_lines: Iterable[Any]) -> str:
+    """invoices.tally_sales_ledger for a voucher: its non-party, non-cash/bank ledger names in Tally order (sales,
+    rate difference, taxes, round-off), de-duplicated, at most 500 characters. '' = none (processed, nothing to read)."""
+    names: list[str] = []
+    for line in counter_lines or []:
+        cls = (getattr(line, "ledger_class", None) or "OTHER").upper()
+        name = (getattr(line, "ledger_name", None) or "").strip()
+        if name and cls not in _MONEY_CLASSES and name not in names:
+            names.append(name)
+    out = ""
+    for n in names:
+        nxt = n if not out else out + SALES_LEDGER_SEP + n
+        if len(nxt) > 500:
+            break
+        out = nxt
+    return out
+
 
 #: Extra word forms seen in the client's Tally group names ("ZEBRONIC(SANDEEP)").
 _EXTRA_TOKENS = {"zebronic": "zebronics"}
@@ -66,6 +100,7 @@ _EXTRA_TOKENS = {"zebronic": "zebronics"}
 #: Debtors- PH." which the agent already handles). RR and VU are real brand names and stay.
 _AMBIGUOUS_TOKENS = {"ph"}
 _WORD = re.compile(r"[a-z0-9]+")
+_BRACKETED = re.compile(r"[(\[]([^)\]]*)[)\]]")
 
 
 def norm(text: Optional[str]) -> str:
@@ -88,6 +123,7 @@ class BrandContext:
     company_brand: dict[str, str] = field(default_factory=dict)   # company GUID -> brand display (restricted)
     tokens: dict[str, str] = field(default_factory=dict)          # word -> brand display (for GROUP_NAME)
     brands: dict[str, Brand] = field(default_factory=dict)        # normalized_name -> Brand
+    ledger_parents: dict[str, str] = field(default_factory=dict)  # normalised non-party ledger name -> its group
 
     @classmethod
     async def load(cls, session: AsyncSession) -> "BrandContext":
@@ -102,6 +138,10 @@ class BrandContext:
         for mtype, pattern, bname in rows:
             (ctx.voucher_rules if mtype == RULE_VOUCHER_TYPE else ctx.group_rules)[norm(pattern)] = bname
         ctx.company_brand = await _company_brand_map(session)
+        for name, parent in (await session.execute(
+                select(TallyDebtorLedger.name, TallyDebtorLedger.parent_group)
+                .where(TallyDebtorLedger.is_debtor.is_(False), TallyDebtorLedger.parent_group.is_not(None)))).all():
+            ctx.ledger_parents[norm(name)] = parent
         known = set(ctx.brands) | set(BRAND_ALIASES.values())
         for word, key in list(BRAND_ALIASES.items()) + [(k, k) for k in known] + list(_EXTRA_TOKENS.items()):
             if word in _AMBIGUOUS_TOKENS:
@@ -114,8 +154,34 @@ class BrandContext:
         b = self.brands.get(key)
         return b.name if b else resolve_canonical_brand_name(name_or_key)
 
+    def sales_ledger_brands(self, sales_ledger: Optional[str]) -> set[str]:
+        """Every brand named by the sale's own ledgers, each read with its Tally group."""
+        found: set[str] = set()
+        for name in (sales_ledger or "").split(SALES_LEDGER_SEP):
+            n = norm(name)
+            if not n:
+                continue
+            words = _WORD.findall(n) + _WORD.findall(norm(self.ledger_parents.get(n)))
+            found |= {self.tokens[w] for w in words if w in self.tokens}
+        return found
+
+    def brand_from_sales_ledger(self, sales_ledger: Optional[str]) -> Optional[str]:
+        """The ONE brand named by the sale's own ledgers ("Sales VU; Output CGST 9%" -> VU), each read with its Tally
+        group ("Rate Difference (VU)" under "VU Sales"). None when no line names a brand or two brands are named."""
+        found = self.sales_ledger_brands(sales_ledger)
+        return found.pop() if len(found) == 1 else None
+
+    def group_brands(self, parent_group: Optional[str]) -> set[str]:
+        return {self.tokens[w] for w in _WORD.findall(norm(parent_group)) if w in self.tokens}
+
     def brand_from_group(self, parent_group: Optional[str]) -> Optional[str]:
-        found = {self.tokens[w] for w in _WORD.findall(norm(parent_group)) if w in self.tokens}
+        found = self.group_brands(parent_group)
+        return found.pop() if len(found) == 1 else None
+
+    def brand_from_ledger_name(self, ledger_name: Optional[str]) -> Optional[str]:
+        """The ONE brand written in brackets in the ledger's name ("A to Z Grasthi Bhandar (RR)" -> RR)."""
+        found = {self.tokens[w] for part in _BRACKETED.findall(norm(ledger_name)) for w in _WORD.findall(part)
+                 if w in self.tokens}
         return found.pop() if len(found) == 1 else None
 
     def decide(
@@ -126,12 +192,17 @@ class BrandContext:
         parent_group: Optional[str] = None,
         tally_brand: Optional[str] = None,
         company_guid: Optional[str] = None,
+        sales_ledger: Optional[str] = None,
+        ledger_name: Optional[str] = None,
     ) -> Decision:
         if company_guid and company_guid in self.company_brand:
             return Decision(self.company_brand[company_guid], SRC_COMPANY)
         vt = norm(voucher_type)
         if vt and vt in self.voucher_rules:
             return Decision(self.voucher_rules[vt], SRC_VOUCHER_TYPE)
+        from_sale = self.brand_from_sales_ledger(sales_ledger)
+        if from_sale:
+            return Decision(from_sale, SRC_SALES_LEDGER)
         if (override or "").strip():
             return Decision(self.display(override), SRC_OVERRIDE)
         grp = norm(parent_group)
@@ -142,17 +213,113 @@ class BrandContext:
         inferred = self.brand_from_group(parent_group)
         if inferred:
             return Decision(inferred, SRC_GROUP_NAME)
+        named = self.brand_from_ledger_name(ledger_name)
+        if named:
+            return Decision(named, SRC_LEDGER_NAME)
         return Decision(None, SRC_NONE)
 
     def decide_for_ledger(self, led: Optional[TallyDebtorLedger], *, voucher_type=None, line_brand=None,
-                          company_guid=None) -> Decision:
+                          company_guid=None, sales_ledger=None) -> Decision:
         return self.decide(
             voucher_type=voucher_type,
+            sales_ledger=sales_ledger,
             override=led.brand_override if led is not None else None,
             parent_group=led.parent_group if led is not None else None,
             tally_brand=line_brand or (led.brand_tally if led is not None else None),
             company_guid=company_guid or (getattr(led, "company_guid", None) if led is not None else None),
+            ledger_name=led.name if led is not None else None,
         )
+
+
+async def ledgers_without_brand(session: AsyncSession, ledgers: list[TallyDebtorLedger],
+                                ctx: Optional["BrandContext"] = None) -> list[TallyDebtorLedger]:
+    """
+    The ledgers whose brand nobody knows - judged by the SAME rules as the invoices (company, ledger group rule,
+    the agent's brand, the brand in the group name or in brackets in the ledger name, the admin override) and by the
+    ledger's own live invoices: a ledger whose invoices all carry one brand (from their brand sales ledger) has it.
+    """
+    if not ledgers:
+        return []
+    ctx = ctx or await BrandContext.load(session)
+    open_ = [l for l in ledgers if not ctx.decide_for_ledger(l).brand]
+    if not open_:
+        return []
+    ids = [l.id for l in open_]
+    one_brand: set = set()
+    for i in range(0, len(ids), 5000):
+        rows = (await session.execute(
+            select(Invoice.tally_debtor_ledger_id)
+            .where(Invoice.tally_debtor_ledger_id.in_(ids[i:i + 5000]), Invoice.source == InvoiceSource.TALLY,
+                   Invoice.tally_retired_at.is_(None))
+            .group_by(Invoice.tally_debtor_ledger_id)
+            .having(func.bool_and(func.coalesce(func.trim(Invoice.brand), "") != ""),
+                    func.count(func.distinct(func.lower(func.trim(Invoice.brand)))) == 1)
+        )).scalars().all()
+        one_brand |= set(rows)
+    return [l for l in open_ if l.id not in one_brand]
+
+
+# ---------------------------------------------------------------------------
+# Why a record is still Unattributed (Outlet Mapping > Unattributed sales)
+# ---------------------------------------------------------------------------
+
+WHY_RULE_NOT_APPLIED = "RULE_NOT_APPLIED"        # a rule decides it now; the stored label is older
+WHY_AWAITING_SALES_LINE = "AWAITING_SALES_LINE"  # current year: Tally re-sends it with its sales line on its own
+WHY_AWAITING_HISTORY = "AWAITING_HISTORY"        # older year: re-sent only when the client agent uploads history
+WHY_NO_SALES_LINE = "NO_SALES_LINE"              # Tally's voucher has no sales ledger line at all
+WHY_GENERAL_SALES_LEDGER = "GENERAL_SALES_LEDGER"  # booked to a sales ledger that names no brand ("Sale")
+WHY_TWO_BRANDS = "TWO_BRANDS_ON_SALE"            # booked to sales ledgers of two brands
+WHY_RECEIPT = "RECEIPT_NO_BRANDED_INVOICE"       # a receipt settling no invoice of one brand
+
+# Tax / adjustment lines of a sale: they never name a brand and are not "the" sales ledger the accountant chose.
+_TAX_LINE = re.compile(r"^(output|input)\b|\b(c|s|i|u)?gst\b.*%|round(ing)?[ -]?off|\bcess\b|\btcs\b|\btds\b")
+
+
+def fy_label(d) -> str:
+    start = d.year if d.month >= 4 else d.year - 1
+    return f"{start}-{str(start + 1)[-2:]}"
+
+
+def sale_ledger_names(sales_ledger: Optional[str]) -> list[str]:
+    """The sales ledgers of a sale without its tax / round-off lines ("Sale; Output CGST 9%" -> ["Sale"])."""
+    names = [n.strip() for n in (sales_ledger or "").split(SALES_LEDGER_SEP) if n.strip()]
+    return [n for n in names if not _TAX_LINE.search(norm(n))] or names
+
+
+def ledger_reason(ctx: "BrandContext", led: Optional[TallyDebtorLedger]) -> str:
+    """Why the customer's own Tally ledger gives no brand (the reason every sale must carry it instead)."""
+    if led is None:
+        return "Not linked to a Tally ledger."
+    grp = (led.parent_group or "").strip()
+    two = sorted(ctx.group_brands(grp))
+    if len(two) > 1:
+        return f'Its Tally group "{grp}" names more than one brand ({", ".join(two)}), and no brand is set for the ledger.'
+    if grp:
+        return f'Its Tally group "{grp}" does not name a brand, and no brand is set for the ledger.'
+    return "The ledger has no Tally group and no brand is set for it."
+
+
+def explain_invoice(ctx: "BrandContext", led: Optional[TallyDebtorLedger], *, sales_ledger: Optional[str],
+                    voucher_type: Optional[str], company_guid: Optional[str], invoice_date, current_fy_start) -> tuple[str, str]:
+    """(code, plain-English reason) for ONE unattributed invoice."""
+    d = ctx.decide_for_ledger(led, voucher_type=voucher_type, company_guid=company_guid, sales_ledger=sales_ledger)
+    if d.brand:
+        return WHY_RULE_NOT_APPLIED, f"A rule now gives {d.brand}; it is applied at the next brand re-attribution."
+    if sales_ledger is None:
+        if invoice_date is not None and invoice_date < current_fy_start:
+            return (WHY_AWAITING_HISTORY,
+                    f"FY {fy_label(invoice_date)} invoice: its sales ledger has not been received from Tally. Older years "
+                    "are sent again only when the Tally agent on the client PC is set to upload that year's history.")
+        return (WHY_AWAITING_SALES_LINE,
+                "Its sales ledger has not been received from Tally yet; the Tally agent sends it again on its own "
+                "(within a day of this update going live).")
+    if not sales_ledger.strip():
+        return WHY_NO_SALES_LINE, "The invoice has no sales ledger line in Tally."
+    brands = sorted(ctx.sales_ledger_brands(sales_ledger))
+    if len(brands) > 1:
+        return WHY_TWO_BRANDS, f"The sale is booked to sales ledgers of two brands ({', '.join(brands)})."
+    names = ", ".join(f'"{n}"' for n in sale_ledger_names(sales_ledger))
+    return WHY_GENERAL_SALES_LEDGER, f"Booked in Tally to {names}, a sales ledger that does not name a brand."
 
 
 async def _company_brand_map(session: AsyncSession) -> dict[str, str]:
@@ -166,6 +333,26 @@ async def _company_brand_map(session: AsyncSession) -> dict[str, str]:
         .where(TallyCompany.brand_restriction_id.is_not(None))
     )).all()
     return {g: n for g, n in rows}
+
+
+def _one_brand(brands: Iterable[Optional[str]]) -> Optional[str]:
+    """The single brand shared by every settled invoice; None when any is unbranded or two brands are involved."""
+    seen: dict[str, str] = {}
+    for b in brands:
+        if not (b or "").strip():
+            return None
+        seen.setdefault(normalize_brand_name(resolve_canonical_brand_name(b)), b)
+    return next(iter(seen.values())) if len(seen) == 1 else None
+
+
+async def settled_invoice_brand(session: AsyncSession, payment_id: uuid.UUID) -> Optional[str]:
+    """Brand of the invoices this receipt settles (bill-wise), when they all share one brand."""
+    from app.models.payment_invoice_allocation import PaymentInvoiceAllocation
+
+    rows = (await session.execute(
+        select(Invoice.brand).join(PaymentInvoiceAllocation, PaymentInvoiceAllocation.invoice_id == Invoice.id)
+        .where(PaymentInvoiceAllocation.payment_id == payment_id))).scalars().all()
+    return _one_brand(rows) if rows else None
 
 
 def _same(a: Optional[str], b: Optional[str]) -> bool:
@@ -199,14 +386,15 @@ async def _plan(session: AsyncSession, ctx: BrandContext, ledger_ids: Optional[I
 
     inv_q = (
         select(Invoice.id, Invoice.customer_id, Invoice.brand, Invoice.tally_voucher_type, Invoice.amount,
-               Invoice.invoice_number, TallyDebtorLedger)
+               Invoice.invoice_number, Invoice.tally_sales_ledger, TallyDebtorLedger)
         .outerjoin(TallyDebtorLedger, TallyDebtorLedger.id == Invoice.tally_debtor_ledger_id)
         .where(Invoice.source == InvoiceSource.TALLY)
     )
     if led_ids is not None:
         inv_q = inv_q.where(Invoice.tally_debtor_ledger_id.in_(led_ids or [uuid.UUID(int=0)]))
-    for iid, cid, brand, vtype, amount, number, led in (await session.execute(inv_q)).all():
-        d = ctx.decide_for_ledger(led, voucher_type=vtype, company_guid=getattr(led, "company_guid", None))
+    for iid, cid, brand, vtype, amount, number, sales_ledger, led in (await session.execute(inv_q)).all():
+        d = ctx.decide_for_ledger(led, voucher_type=vtype, company_guid=getattr(led, "company_guid", None),
+                                  sales_ledger=sales_ledger)
         if d.brand and not _same(d.brand, brand):
             changes.append(_Change(AUDIT_INVOICE, iid, cid, brand, d.brand, d.source, amount or ZERO,
                                    voucher_type=vtype, ledger_group=led.parent_group if led else None, number=number))
@@ -226,10 +414,24 @@ async def _plan(session: AsyncSession, ctx: BrandContext, ledger_ids: Optional[I
     )
     if led_ids is not None:
         pay_q = pay_q.where(Payment.tally_debtor_ledger_id.in_(led_ids or [uuid.UUID(int=0)]))
+    # Receipts the rules cannot attribute take the one brand of the invoices they settle (bill-wise).
+    from app.models.payment_invoice_allocation import PaymentInvoiceAllocation
+    settled: dict[uuid.UUID, list] = defaultdict(list)
+    settled_q = (select(PaymentInvoiceAllocation.payment_id, Invoice.brand)
+                 .join(Invoice, Invoice.id == PaymentInvoiceAllocation.invoice_id))
+    if led_ids is not None:  # one ledger's re-attribution reads only that ledger's receipts
+        settled_q = settled_q.join(Payment, Payment.id == PaymentInvoiceAllocation.payment_id).where(
+            Payment.tally_debtor_ledger_id.in_(led_ids or [uuid.UUID(int=0)]))
+    for pid_, b_ in (await session.execute(settled_q)).all():
+        settled[pid_].append(b_)
     for pid, cid, amount, vtype, n, cur, aid, led in (await session.execute(pay_q)).all():
         if n and n > 1:
             continue  # a split allocation was set deliberately: never re-labelled automatically
         d = ctx.decide_for_ledger(led, voucher_type=vtype, company_guid=getattr(led, "company_guid", None))
+        if not d.brand and not (n and (cur or "").strip()) and settled.get(pid):
+            b = _one_brand(settled[pid])
+            if b:
+                d = Decision(ctx.display(b), SRC_SETTLED)
         if not d.brand or (n and _same(d.brand, cur)):
             continue
         changes.append(_Change(

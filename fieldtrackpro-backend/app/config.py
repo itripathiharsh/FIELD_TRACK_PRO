@@ -133,6 +133,16 @@ class Settings(BaseSettings):
     # When true an EMPLOYEE sees only outlets assigned to them (plus their own visits), not every outlet of their
     # home territory / covered areas. Off by default (existing behaviour); turn on together with the sync.
     fos_assigned_only_scope: bool = False
+    # Release 3.5: the client works only with the ACTIVE brand master (USHA, Zebronics, VU, Singer, RR). When false
+    # (default) discontinued brands and outlets that belong only to them are shown nowhere: the "include discontinued
+    # brands" history switch is ignored and their outlets leave every list. Records are kept, never deleted; set true
+    # to bring the history view back.
+    show_discontinued_brands: bool = False
+    # Release 3.5: invoices stored before FieldTrack read the sale's brand sales ledger ("Sales VU") are asked again
+    # through the agent's reconciliation (returned as "stale"; the agent re-reads that day from Tally and re-sends,
+    # read-only). At most this many per reconciliation window, so Tally is never asked for a whole year at once.
+    tally_sales_ledger_refresh_enabled: bool = True
+    tally_sales_ledger_refresh_per_window: int = 300
 
     # CORS
     # Exact-match allow-list only (no wildcard / *.vercel.app regex - any

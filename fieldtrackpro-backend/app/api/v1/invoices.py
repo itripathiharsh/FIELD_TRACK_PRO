@@ -27,5 +27,10 @@ AdminOnly = Depends(require_role(Role.ADMIN))
 
 @router.get("/{invoice_id}", response_model=InvoiceRead, dependencies=[AdminOnly])
 async def get_invoice(invoice_id: uuid.UUID, session: DbSession):
+    from app.exceptions.custom import BaseAPIException
+    from app.services.brand_scope import load_scope
+
     invoice = await invoice_service.get_invoice(invoice_id, session)
+    if not (await load_scope(session)).allows(invoice.brand):
+        raise BaseAPIException(status_code=404, detail="Invoice not found.", error_code="INVOICE_NOT_FOUND")
     return await invoice_service.to_invoice_read(invoice, session)

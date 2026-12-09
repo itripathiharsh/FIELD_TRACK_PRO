@@ -22,6 +22,14 @@ from tests.conftest import requires_db
 from tests.test_tally_v2_sync import _post, _setup_debtors, _vch, env  # noqa: F401  (fixture reuse)
 
 
+@pytest.fixture(autouse=True)
+def _history_view_enabled(monkeypatch):
+    """These tests cover the discontinued-brands history view, which is OFF by default (release 3.5 hides other
+    brands everywhere; see tests/test_release_3_5_hide_discontinued.py). Enable it here."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "show_discontinued_brands", True)
+
+
 def test_parse_month_accepts_a_financial_year():
     assert parse_month("FY2025-26") == (date(2025, 4, 1), date(2026, 3, 31))
     assert parse_month("2025-07") == (date(2025, 7, 1), date(2025, 7, 31))

@@ -55,7 +55,7 @@ from app.models.payment_invoice_allocation import PaymentInvoiceAllocation
 from app.models.user import Role, User
 from app.services import payment_tally
 from app.services import planning_service as planning
-from app.services.brand_scope import load_scope
+from app.services.brand_scope import visible_outlet_clause, load_scope
 
 ZERO = Decimal("0.00")
 
@@ -490,7 +490,8 @@ async def suggest_outlets(session: AsyncSession, user: User, employee_id: uuid.U
     rows = (await session.execute(
         select(Customer.id, Customer.name, Customer.outlet_code)
         .join(EmployeeCustomerAssignment, EmployeeCustomerAssignment.customer_id == Customer.id)
-        .where(EmployeeCustomerAssignment.employee_id == employee_id, Customer.merged_into_customer_id.is_(None))
+        .where(EmployeeCustomerAssignment.employee_id == employee_id, Customer.merged_into_customer_id.is_(None),
+               visible_outlet_clause())
         .order_by(Customer.name)
     )).all()
     cids = [r[0] for r in rows]
@@ -509,21 +510,10 @@ async def suggest_outlets(session: AsyncSession, user: User, employee_id: uuid.U
 
 
 # ---------------------------------------------------------------------------
-# Monthly / weekly goals per FOS (top-down number the FOS plans towards)
+# Monthly goals per FOS (top-down number the FOS plans towards). Targets are monthly only.
 # ---------------------------------------------------------------------------
 
 GOAL_FIELDS = ("sales_goal", "current_collection_goal", "old_outstanding_collection_goal")
-
-
-def weeks_of(year: int, month: int) -> list[tuple[int, date, date]]:
-    """Calendar weeks of the month: 1-7, 8-14, 15-21, 22-28, 29-end (4 weeks in a 28-day February)."""
-    start, end = month_bounds(year, month)
-    out, n, d = [], 1, start
-    while d <= end:
-        e = min(d + timedelta(days=6), end)
-        out.append((n, d, e))
-        n, d = n + 1, e + timedelta(days=1)
-    return out
 
 
 async def _owned_outlets(session: AsyncSession, year: int, month: int, employee_ids: list[uuid.UUID]):
@@ -605,19 +595,19 @@ def _sum_ach(ach: dict, items: list) -> _Ach:
 
 async def list_goals(session: AsyncSession, user: User, year: int, month: int,
                      employee_id: Optional[uuid.UUID] = None) -> dict[str, Any]:
-    """Per FOS: the month goal and the weekly goals with achievement, what the outlet targets plan, and the gap."""
+    """Per FOS: the monthly goal with achievement, what the outlet targets plan, and the gap."""
     from types import SimpleNamespace
     actor = await actor_for(session, user)
     if actor.kind == "FOS":
         employee_id = actor.employee_id
     emps = await _goal_employees(session, actor, employee_id)
     ids = [e for e, _ in emps]
-    goals: dict[tuple, MonthlyGoal] = {}
+    goals: dict[uuid.UUID, MonthlyGoal] = {}
     if ids:
         for g in (await session.execute(select(MonthlyGoal).where(
-                MonthlyGoal.period_year == year, MonthlyGoal.period_month == month,
+                MonthlyGoal.period_year == year, MonthlyGoal.period_month == month, MonthlyGoal.week == 0,
                 MonthlyGoal.employee_id.in_(ids)))).scalars():
-            goals[(g.employee_id, g.week)] = g
+            goals[g.employee_id] = g
     owned, shared = await _owned_outlets(session, year, month, ids)
     by_emp: dict[uuid.UUID, list] = defaultdict(list)
     for eid, cids in owned.items():
@@ -625,8 +615,6 @@ async def list_goals(session: AsyncSession, user: User, year: int, month: int,
             by_emp[eid].append(SimpleNamespace(id=uuid.uuid5(eid, str(cid)), customer_id=cid, brand_id=None))
     allp = [p for items in by_emp.values() for p in items]
     month_ach = await _achievements(session, allp, year, month)
-    week_list = weeks_of(year, month)
-    week_ach = {n: await _achievements(session, allp, year, month, window=(ws, we)) for n, ws, we in week_list}
     planned: dict[uuid.UUID, dict] = defaultdict(lambda: {"sales": ZERO, "current": ZERO, "old": ZERO})
     for t in (await session.execute(select(MonthlyTarget).where(
             MonthlyTarget.period_year == year, MonthlyTarget.period_month == month,
@@ -638,15 +626,12 @@ async def list_goals(session: AsyncSession, user: User, year: int, month: int,
     locked = await _locked(session, year, month)
     rows = []
     for eid, name in emps:
-        mb = _goal_block(goals.get((eid, 0)), _sum_ach(month_ach, by_emp.get(eid, [])))
+        mb = _goal_block(goals.get(eid), _sum_ach(month_ach, by_emp.get(eid, [])))
         pl = planned[eid]
         pl_coll = pl["current"] + pl["old"]
         rows.append({
             "employee_id": str(eid), "employee_name": name, "can_edit": actor.can_write(eid) and not locked,
             "month": mb,
-            "weeks": [{"week": n, "start": ws.isoformat(), "end": we.isoformat(),
-                       **_goal_block(goals.get((eid, n)), _sum_ach(week_ach[n], by_emp.get(eid, [])))}
-                      for n, ws, we in week_list],
             "planned": {"sales": str(pl["sales"]), "current_collection": str(pl["current"]),
                         "old_outstanding_collection": str(pl["old"]), "collection": str(pl_coll),
                         "sales_gap": str(max(Decimal(mb["sales_goal"]) - pl["sales"], ZERO)),
@@ -660,7 +645,6 @@ async def list_goals(session: AsyncSession, user: User, year: int, month: int,
     sg, sa_, cg, ca = s("sales_goal"), s("sales_achieved"), s("collection_goal"), s("collection_achieved")
     return {
         "period": f"{year}-{month:02d}", "locked": locked, "viewer": actor.kind,
-        "weeks": [{"week": n, "start": ws.isoformat(), "end": we.isoformat()} for n, ws, we in week_list],
         "rows": rows,
         "totals": {"fos_with_goal": sum(1 for r in rows if r["month"]["set"]),
                    "sales_goal": str(sg), "sales_achieved": str(sa_), "sales_pct": pct(sa_, sg),
@@ -670,19 +654,20 @@ async def list_goals(session: AsyncSession, user: User, year: int, month: int,
         "rules": ("A goal's achievement counts every outlet of the FOS: the outlets whose target he owns this month, "
                   "plus the outlets assigned only to him. An outlet shared by several FOS without a target is not "
                   "credited to anyone (shown as 'shared, not counted'), so team totals never count an outlet twice. "
-                  "Weeks are days 1-7, 8-14, 15-21, 22-28 and 29 to month end."),
+                  "Targets are set for the whole month."),
     }
 
 
 async def save_goal(session: AsyncSession, user: User, *, year: int, month: int, employee_id: uuid.UUID, week: int = 0,
                     sales_goal=0, current_collection_goal=0, old_outstanding_collection_goal=0,
                     notes: Optional[str] = None, check_cap: bool = True) -> MonthlyGoal:
-    """Create / update an FOS's target: the month (week 0) or a week. ADMIN, or the FOS's Team Leader.
-    Capped by the Team Leader's assigned target (company target for an FOS without a Team Leader); weeks by the month."""
+    """Create / update an FOS's MONTHLY target (targets are monthly only). ADMIN, or the FOS's Team Leader.
+    Capped by the Team Leader's assigned target (company target for an FOS without a Team Leader)."""
     actor = await actor_for(session, user)
     month_bounds(year, month)
-    if week not in {0, *(n for n, _, _ in weeks_of(year, month))}:
-        raise BaseAPIException(status_code=422, detail="Invalid week for this month", error_code="INVALID_WEEK")
+    if week:
+        raise BaseAPIException(status_code=422, error_code="MONTHLY_TARGETS_ONLY",
+                               detail="Targets are set for the whole month only; weekly targets are not used.")
     if not actor.can_write(employee_id):
         raise BaseAPIException(status_code=403, detail="Not allowed to set goals for this FOS.", error_code="FORBIDDEN")
     await planning.guard_period(session, actor, year, month)
@@ -698,7 +683,7 @@ async def save_goal(session: AsyncSession, user: User, *, year: int, month: int,
         if Decimal(str(v or 0)) < 0:
             raise BaseAPIException(status_code=422, detail=f"{k} cannot be negative.", error_code="NEGATIVE_GOAL")
     if check_cap:
-        await planning.check_fos_goal(session, actor, year, month, employee_id, week, {
+        await planning.check_fos_goal(session, actor, year, month, employee_id, {
             "sales_target": _q(sales_goal), "current_collection_target": _q(current_collection_goal),
             "old_outstanding_collection_target": _q(old_outstanding_collection_goal)})
     g = (await session.execute(select(MonthlyGoal).where(
@@ -716,7 +701,7 @@ async def save_goal(session: AsyncSession, user: User, *, year: int, month: int,
     g.notes = (notes or "").strip() or None
     g.updated_by = user.id
     await session.flush()
-    after = {"week": week, "employee_id": str(employee_id), "period": f"{year}-{month:02d}",
+    after = {"employee_id": str(employee_id), "period": f"{year}-{month:02d}",
              **{k: str(_q(getattr(g, k))) for k in GOAL_FIELDS}}
     session.add(MonthlyTargetAudit(target_id=g.id, action="GOAL_UPDATE" if before else "GOAL_CREATE",
                                    actor_id=user.id, before=before, after=after))
