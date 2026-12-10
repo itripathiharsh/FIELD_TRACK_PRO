@@ -10,6 +10,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { formatMoney as formatCurrency } from '../../utils/money';
+import { BrandReviewQueue } from './BrandReviewQueue';
 
 interface Props {
   /** Active master brands the admin may map to. */
@@ -29,6 +30,7 @@ export function BrandAttributionPanel({ brandNames, canEdit }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [reviewKey, setReviewKey] = useState(0);
   const [draft, setDraft] = useState<{ match_type: 'VOUCHER_TYPE' | 'LEDGER_GROUP'; pattern: string; brand: string }>({
     match_type: 'LEDGER_GROUP', pattern: '', brand: '',
   });
@@ -70,7 +72,14 @@ export function BrandAttributionPanel({ brandNames, canEdit }: Props) {
     act('apply', async () => {
       const res = await apiClient.applyBrandReattribution();
       setPreview(null);
-      setNotice(`Re-attribution applied: ${res.invoices} invoices and ${res.receipts} receipts re-labelled (run ${res.run_id?.slice(0, 8)}).`);
+      const held = (res.review_invoices ?? 0) + (res.review_receipts ?? 0);
+      setNotice(
+        (res.run_id
+          ? `Re-attribution applied: ${res.invoices} invoices and ${res.receipts} receipts re-labelled (run ${res.run_id.slice(0, 8)}).`
+          : 'Nothing was re-labelled.') +
+          (held ? ` ${held} brand change${held === 1 ? '' : 's'} held for review below (not applied).` : ''),
+      );
+      setReviewKey((k) => k + 1);
       await load();
     });
   const revert = (runId: string) =>
@@ -104,6 +113,7 @@ export function BrandAttributionPanel({ brandNames, canEdit }: Props) {
         the Tally agent&apos;s ledger brand &rarr; a brand named in the ledger group (&quot;Dharmendra (RR)&quot;). Anything else
         stays <strong>Unattributed</strong> until the client confirms it. Only the brand label changes; amounts never do.
       </p>
+      <BrandReviewQueue key={reviewKey} />
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">{notice}</div>}
 
@@ -170,16 +180,19 @@ export function BrandAttributionPanel({ brandNames, canEdit }: Props) {
         <Button size="sm" variant="outline" disabled={busy !== null} onClick={runPreview}>
           <Search className="w-3.5 h-3.5 mr-1" /> Preview re-attribution
         </Button>
-        {canEdit && preview && (preview.invoices > 0 || preview.receipts > 0) && (
+        {canEdit && preview && (preview.invoices > 0 || preview.receipts > 0 || (preview.review?.length ?? 0) > 0) && (
           <Button size="sm" variant="primary" disabled={busy !== null} onClick={runApply}>
             <Play className="w-3.5 h-3.5 mr-1" /> Apply ({preview.invoices} invoices, {preview.receipts} receipts)
+            {(preview.review?.length ?? 0) > 0 ? ` + hold ${preview.review!.length} for review` : ''}
           </Button>
         )}
       </div>
       {preview && (
         <div className="rounded-lg border border-outline-variant p-3 text-xs space-y-2" data-testid="reattribution-preview">
-          {preview.by_change.length === 0 ? (
+          {preview.by_change.length === 0 && !(preview.review?.length) ? (
             <p>Nothing to change: every record already follows the current rules.</p>
+          ) : preview.by_change.length === 0 ? (
+            <p>Nothing is re-labelled automatically.</p>
           ) : (
             <table className="w-full">
               <thead className="text-left text-[10px] uppercase text-on-surface-variant">
@@ -198,6 +211,38 @@ export function BrandAttributionPanel({ brandNames, canEdit }: Props) {
                 ))}
               </tbody>
             </table>
+          )}
+          {(preview.review?.length ?? 0) > 0 && (
+            <div className="rounded border border-amber-300 bg-amber-50/60 p-2 space-y-1" data-testid="reattribution-held">
+              <p className="font-semibold text-amber-900">
+                Held for admin review - NOT applied by this run ({preview.review!.length})
+              </p>
+              <p className="text-amber-900">
+                These records already carry a brand; the new one comes only from the customer&apos;s Tally ledger. Apply
+                lists them under &quot;Brand changes awaiting review&quot; for an Admin or Super Admin to confirm or reject.
+              </p>
+              <table className="w-full">
+                <thead className="text-left text-[10px] uppercase text-on-surface-variant">
+                  <tr><th>Record</th><th>Date</th><th>Tally ledger / group</th><th>From</th><th>To</th><th>Rule</th><th className="text-right">Amount</th></tr>
+                </thead>
+                <tbody>
+                  {preview.review!.map((c) => (
+                    <tr key={c.id}>
+                      <td className="font-mono">{c.number || (c.kind === 'INVOICE' ? 'Invoice' : 'Receipt')}</td>
+                      <td>{c.date ? new Date(c.date).toLocaleDateString('en-IN') : ''}</td>
+                      <td>{c.ledger_name || '-'}{c.ledger_group ? ` / ${c.ledger_group}` : ''}</td>
+                      <td>{c.from}</td>
+                      <td className="font-semibold">{c.to}</td>
+                      <td>{c.rule}</td>
+                      <td className="text-right">{formatCurrency(c.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {(preview.rejected_kept ?? 0) > 0 && (
+            <p className="text-on-surface-variant">{preview.rejected_kept} change(s) an admin already rejected are kept as they are.</p>
           )}
         </div>
       )}

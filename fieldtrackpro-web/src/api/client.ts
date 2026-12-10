@@ -2088,6 +2088,18 @@ export class ApiClient {
     return this.request(`/api/v1/brands/attribution/runs/${runId}/revert`, { method: 'POST' });
   }
 
+  async getBrandReviews(status?: import('../types').BrandReviewStatus):
+    Promise<import('../types').BrandAttributionReview[]> {
+    return this.request(`/api/v1/brands/attribution/reviews${status ? `?status=${status}` : ''}`);
+  }
+
+  async decideBrandReview(id: string, decision: 'CONFIRM' | 'REJECT', note?: string):
+    Promise<{ id: string; status: string; brand: string | null; audit_run_id: string | null }> {
+    return this.request(`/api/v1/brands/attribution/reviews/${id}/decision`, {
+      method: 'POST', body: JSON.stringify({ decision, note: note || null }),
+    });
+  }
+
   async getUnattributedBrandGroups(): Promise<Array<{ ledger_group: string | null; invoices: number; amount: string }>> {
     return this.request('/api/v1/brands/attribution/unattributed');
   }

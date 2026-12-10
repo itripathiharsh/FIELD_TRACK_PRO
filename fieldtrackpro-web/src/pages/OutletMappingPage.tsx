@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link2, Upload, Undo2, Star, Unlink } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { BrandReviewQueue } from '../components/settings/BrandReviewQueue';
 import { isSuperAdmin } from '../utils/roles';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
@@ -788,7 +789,12 @@ export const OutletMappingPage: React.FC = () => {
         {tab === 'review' && <ReviewTab items={queues?.new_unreviewed ?? []} onChanged={loadQueues} />}
         {tab === 'linked' && <LinkedTab count={queues?.linked_outlets ?? 0} onChanged={loadQueues} />}
         {tab === 'brand' && <BrandTab items={queues?.missing_brand ?? []} onChanged={loadQueues} />}
-        {tab === 'unattributed' && <UnattributedTab items={queues?.unattributed_sales ?? []} onChanged={loadQueues} />}
+        {tab === 'unattributed' && (
+          <div className="space-y-4">
+            <BrandReviewQueue compact onDecided={loadQueues} />
+            <UnattributedTab items={queues?.unattributed_sales ?? []} onChanged={loadQueues} />
+          </div>
+        )}
         {tab === 'code' && <CodeTab items={queues?.missing_code ?? []} onChanged={loadQueues} />}
         {tab === 'history' && <HistoryTab />}
       </Card>

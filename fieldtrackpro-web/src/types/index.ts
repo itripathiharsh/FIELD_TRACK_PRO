@@ -2370,8 +2370,48 @@ export interface BrandReattributionResult {
   invoices: number;
   receipts: number;
   by_change: Array<{ kind: string; from: string; to: string; rule: string; rows: number; amount: string }>;
-  sample: Array<{ kind: string; id: string; number?: string | null; voucher_type?: string | null;
-    ledger_group?: string | null; from: string; to: string; rule: string; amount: string }>;
+  sample: BrandChangeRow[];
+  /** Brand-to-brand changes held for an admin's decision (never applied by the run). */
+  review_invoices?: number;
+  review_receipts?: number;
+  review?: BrandChangeRow[];
+  /** Changes an admin already rejected (kept as stored, not asked again). */
+  rejected_kept?: number;
+}
+
+export interface BrandChangeRow {
+  kind: string; id: string; number?: string | null; voucher_type?: string | null; ledger_group?: string | null;
+  ledger_name?: string | null; date?: string | null; from: string; to: string; rule: string; amount: string;
+}
+
+export type BrandReviewStatus = 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'SUPERSEDED' | 'REVERTED';
+
+/** A brand change held until an Admin / Super Admin confirms or rejects it (Settings > Brands). */
+export interface BrandAttributionReview {
+  id: string;
+  kind: 'INVOICE' | 'PAYMENT_ALLOCATION';
+  record_id: string;
+  status: BrandReviewStatus;
+  current_brand: string | null;
+  proposed_brand: string;
+  rule: string;
+  origin: 'RUN' | 'SYNC';
+  amount: string | null;
+  created_at: string | null;
+  decided_at: string | null;
+  decided_by: string | null;
+  decided_by_role?: string | null;
+  decision_note: string | null;
+  audit_run_id: string | null;
+  number?: string | null;
+  date?: string | null;
+  customer?: string | null;
+  ledger_name?: string | null;
+  ledger_group?: string | null;
+  voucher_type?: string | null;
+  sales_ledger?: string | null;
+  brand_now?: string | null;
+  agent_ledger_brand?: string | null;
 }
 
 export interface BrandReattributionRun {
