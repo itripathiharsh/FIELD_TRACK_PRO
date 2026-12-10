@@ -68,7 +68,7 @@ from app.models.tally_fos import TallyFosGroup, FosAssignmentAudit, FosSyncRun, 
 from app.models.tally_voucher_index import TallyVoucherIndex
 from app.models.outlet_link_event import OutletLinkEvent
 from app.models.security_audit import SecurityAuditLog
-from app.models.brand_attribution import TallyBrandRule, BrandAttributionAudit
+from app.models.brand_attribution import TallyBrandRule, BrandAttributionAudit, BrandAttributionReview
 from app.models.tally_company import TallyCompany
 from app.models.monthly_target import MonthlyTarget, MonthlyTargetAudit
 from app.models.monthly_goal import MonthlyGoal
@@ -168,6 +168,7 @@ __all__ = [
     "SystemAlert",
     "TallyBrandRule",
     "BrandAttributionAudit",
+    "BrandAttributionReview",
     "TallyCompany",
     "MonthlyTarget",
     "MonthlyTargetAudit",

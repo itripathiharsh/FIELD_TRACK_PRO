@@ -123,6 +123,8 @@ class LinePlan:
     receivable: Decimal  # signed: > 0 the customer owes more
     brand: Optional[str]
     bills: list[BillAllocation] = field(default_factory=list)
+    #: 3.5: the attribution rule that decided ``brand`` (brand_attribution.SRC_*); None = the agent's line brand.
+    brand_source: Optional[str] = None
 
 
 def exclusion_reason(v: VoucherItem) -> Optional[str]:
@@ -591,6 +593,13 @@ async def _upsert_invoice(session, v: VoucherItem, p: LinePlan, cust: Customer, 
     brand, brand_id = await _brand(session, p.brand)
     inv = (await session.execute(select(Invoice).where(Invoice.source_reference == p.key))).scalar_one_or_none()
     created = inv is None
+    if brand and not created:
+        # 3.5: a brand-to-brand change an admin must confirm is held (brand_attribution_reviews), never applied here.
+        from app.models.brand_attribution import AUDIT_INVOICE
+        from app.services.brand_attribution import guard_sync_change
+        if await guard_sync_change(session, kind=AUDIT_INVOICE, record_id=inv.id, current=inv.brand, proposed=brand,
+                                   rule=p.brand_source, amount=p.receivable):
+            brand, brand_id = None, None  # keep the stored brand
     if created:
         inv = Invoice(source_reference=p.key, created_by=uid, due_date=None)
         session.add(inv)
@@ -691,6 +700,9 @@ async def _upsert_payment(session, v: VoucherItem, p: LinePlan, cust: Customer, 
 
     if pay.source == PaymentSource.TALLY:
         brand, brand_id = await _brand(session, p.brand)
+        brand_rule = p.brand_source
+        stored_brands = [] if created else (await session.execute(select(PaymentBrandAllocation.brand).where(
+            PaymentBrandAllocation.payment_id == pay.id))).scalars().all()
         await session.execute(delete(PaymentBrandAllocation).where(PaymentBrandAllocation.payment_id == pay.id))
         await _apply_receipt_bills(session, pay, cust.id, p.bills, st, ledger_id)
         if not brand:
@@ -698,6 +710,14 @@ async def _upsert_payment(session, v: VoucherItem, p: LinePlan, cust: Customer, 
             from app.services.brand_attribution import settled_invoice_brand
             await session.flush()  # the links just added (sessions here do not autoflush)
             brand, brand_id = await _brand(session, await settled_invoice_brand(session, pay.id))
+            brand_rule = "SETTLED_INVOICES"
+        if brand and len(stored_brands) == 1 and (stored_brands[0] or "").strip():
+            # 3.5: a brand-to-brand change an admin must confirm is held (brand_attribution_reviews).
+            from app.models.brand_attribution import AUDIT_PAYMENT_ALLOCATION
+            from app.services.brand_attribution import guard_sync_change
+            if await guard_sync_change(session, kind=AUDIT_PAYMENT_ALLOCATION, record_id=pay.id,
+                                       current=stored_brands[0], proposed=brand, rule=brand_rule, amount=amount):
+                brand, brand_id = await _brand(session, stored_brands[0])  # keep the stored brand
         if brand:
             session.add(PaymentBrandAllocation(payment_id=pay.id, brand=brand, brand_id=brand_id,
                                                allocated_amount=amount))
@@ -798,8 +818,10 @@ async def _sync_one_voucher(session, v: VoucherItem, resolver: CustomerResolver,
             # 3.5: an invoice also carries the brand sales ledger it was booked to ("Sales VU"); a receipt's
             # counter lines are bank / cash, so it is decided by its ledger only.
             sale = sales_ledger_text(v.counter_lines) if p.kind == KIND_INVOICE else None
-            p.brand = brand_ctx.decide_for_ledger(led, voucher_type=v.voucher_type, line_brand=p.brand,
-                                                  company_guid=company_guid, sales_ledger=sale).brand or p.brand
+            d = brand_ctx.decide_for_ledger(led, voucher_type=v.voucher_type, line_brand=p.brand,
+                                            company_guid=company_guid, sales_ledger=sale)
+            if d.brand:
+                p.brand, p.brand_source = d.brand, d.source
         elif p.brand is None and led is not None and led.effective_brand:
             p.brand = led.effective_brand
         if p.kind == KIND_INVOICE:

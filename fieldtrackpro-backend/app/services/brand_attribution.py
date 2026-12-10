@@ -29,6 +29,14 @@ Precedence (first match wins). Only the brand LABEL is decided here; amounts, da
   7. (none)         Unattributed. Person-named groups such as "Sandeep Jha" stay here until the client confirms them.
 
 A run never removes a brand: when the rules decide nothing, the stored brand is kept.
+
+Brand changes that need an admin (brand_attribution_reviews). A change that would REPLACE a brand the record already
+carries, decided only from the customer's ledger / group / name (REVIEW_RULES: TALLY_LEDGER, GROUP_NAME, LEDGER_NAME,
+SETTLED_INVOICES), is never applied automatically - not by a re-attribution run, not by the Tally sync. It is held as
+a PENDING review that an Admin / Super Admin confirms or rejects in Settings > Brands. While a review is pending, or
+after one was confirmed, the record's brand is frozen against every automatic path (any further proposal joins the
+review). A rejected proposal is not proposed again for that record. Filling an Unattributed record, and changes stated
+on the transaction itself (company, voucher type, the sale's brand sales ledger), are applied as before.
 """
 from __future__ import annotations
 
@@ -47,11 +55,19 @@ from app.models.brand_attribution import (
     AUDIT_CUSTOMER_BRAND,
     AUDIT_INVOICE,
     AUDIT_PAYMENT_ALLOCATION,
+    REVIEW_CONFIRMED,
+    REVIEW_ORIGIN_RUN,
+    REVIEW_PENDING,
+    REVIEW_REJECTED,
+    REVIEW_REVERTED,
+    REVIEW_SUPERSEDED,
     RULE_LEDGER_GROUP,
     RULE_VOUCHER_TYPE,
     BrandAttributionAudit,
+    BrandAttributionReview,
     TallyBrandRule,
 )
+from app.models.customer import Customer
 from app.models.customer_brand import CustomerBrand
 from app.models.invoice import Invoice, InvoiceSource
 from app.models.payment import Payment, PaymentBrandAllocation, PaymentSource
@@ -378,6 +394,14 @@ class _Change:
     voucher_type: Optional[str] = None
     ledger_group: Optional[str] = None
     number: Optional[str] = None
+    date: Any = None
+    ledger_name: Optional[str] = None
+    sales_ledger: Optional[str] = None
+
+    @property
+    def record_id(self) -> uuid.UUID:
+        """The invoice / the receipt (payment) the change belongs to - what a review is keyed by."""
+        return self.parent_id or self.row_id
 
 
 async def _plan(session: AsyncSession, ctx: BrandContext, ledger_ids: Optional[Iterable[uuid.UUID]] = None) -> list[_Change]:
@@ -386,18 +410,19 @@ async def _plan(session: AsyncSession, ctx: BrandContext, ledger_ids: Optional[I
 
     inv_q = (
         select(Invoice.id, Invoice.customer_id, Invoice.brand, Invoice.tally_voucher_type, Invoice.amount,
-               Invoice.invoice_number, Invoice.tally_sales_ledger, TallyDebtorLedger)
+               Invoice.invoice_number, Invoice.tally_sales_ledger, Invoice.invoice_date, TallyDebtorLedger)
         .outerjoin(TallyDebtorLedger, TallyDebtorLedger.id == Invoice.tally_debtor_ledger_id)
         .where(Invoice.source == InvoiceSource.TALLY)
     )
     if led_ids is not None:
         inv_q = inv_q.where(Invoice.tally_debtor_ledger_id.in_(led_ids or [uuid.UUID(int=0)]))
-    for iid, cid, brand, vtype, amount, number, sales_ledger, led in (await session.execute(inv_q)).all():
+    for iid, cid, brand, vtype, amount, number, sales_ledger, idate, led in (await session.execute(inv_q)).all():
         d = ctx.decide_for_ledger(led, voucher_type=vtype, company_guid=getattr(led, "company_guid", None),
                                   sales_ledger=sales_ledger)
         if d.brand and not _same(d.brand, brand):
             changes.append(_Change(AUDIT_INVOICE, iid, cid, brand, d.brand, d.source, amount or ZERO,
-                                   voucher_type=vtype, ledger_group=led.parent_group if led else None, number=number))
+                                   voucher_type=vtype, ledger_group=led.parent_group if led else None, number=number,
+                                   date=idate, ledger_name=led.name if led else None, sales_ledger=sales_ledger))
 
     alloc_count = (
         select(PaymentBrandAllocation.payment_id, func.count().label("n"),
@@ -407,7 +432,7 @@ async def _plan(session: AsyncSession, ctx: BrandContext, ledger_ids: Optional[I
     )
     pay_q = (
         select(Payment.id, Payment.customer_id, Payment.amount, Payment.tally_voucher_type,
-               alloc_count.c.n, alloc_count.c.brand, alloc_count.c.aid, TallyDebtorLedger)
+               alloc_count.c.n, alloc_count.c.brand, alloc_count.c.aid, Payment.payment_date, TallyDebtorLedger)
         .outerjoin(alloc_count, alloc_count.c.payment_id == Payment.id)
         .outerjoin(TallyDebtorLedger, TallyDebtorLedger.id == Payment.tally_debtor_ledger_id)
         .where(Payment.source == PaymentSource.TALLY)
@@ -424,7 +449,7 @@ async def _plan(session: AsyncSession, ctx: BrandContext, ledger_ids: Optional[I
             Payment.tally_debtor_ledger_id.in_(led_ids or [uuid.UUID(int=0)]))
     for pid_, b_ in (await session.execute(settled_q)).all():
         settled[pid_].append(b_)
-    for pid, cid, amount, vtype, n, cur, aid, led in (await session.execute(pay_q)).all():
+    for pid, cid, amount, vtype, n, cur, aid, pdate, led in (await session.execute(pay_q)).all():
         if n and n > 1:
             continue  # a split allocation was set deliberately: never re-labelled automatically
         d = ctx.decide_for_ledger(led, voucher_type=vtype, company_guid=getattr(led, "company_guid", None))
@@ -437,12 +462,115 @@ async def _plan(session: AsyncSession, ctx: BrandContext, ledger_ids: Optional[I
         changes.append(_Change(
             AUDIT_PAYMENT_ALLOCATION, uuid.UUID(aid) if aid else uuid.uuid4(), cid, cur if n else None, d.brand,
             d.source, amount or ZERO, parent_id=pid, create=not n, voucher_type=vtype,
-            ledger_group=led.parent_group if led else None,
+            ledger_group=led.parent_group if led else None, date=pdate, ledger_name=led.name if led else None,
         ))
     return changes
 
 
-def _summary(changes: list[_Change], run_id: Optional[uuid.UUID], applied: bool) -> dict[str, Any]:
+# ---------------------------------------------------------------------------
+# Brand changes that wait for an admin (brand_attribution_reviews)
+# ---------------------------------------------------------------------------
+
+#: Rules that read the brand from the customer's ledger / group / name, not from the transaction itself.
+REVIEW_RULES = frozenset({SRC_TALLY_LEDGER, SRC_GROUP_NAME, SRC_LEDGER_NAME, SRC_SETTLED})
+
+DECIDE_APPLY = "APPLY"
+DECIDE_HOLD = "HOLD"
+DECIDE_KEEP = "KEEP"   # this exact proposal was rejected by an admin: keep the stored brand, ask nothing
+
+
+def _bkey(b: Optional[str]) -> str:
+    return normalize_brand_name(resolve_canonical_brand_name(b or ""))
+
+
+@dataclass
+class ReviewState:
+    """The review history of the records a run / sync touches."""
+    pending: dict[tuple[str, uuid.UUID], BrandAttributionReview] = field(default_factory=dict)
+    #: records whose latest decision is CONFIRMED -> the confirmed brand (frozen against automatic changes)
+    confirmed: dict[tuple[str, uuid.UUID], str] = field(default_factory=dict)
+    #: (kind, record, normalised current brand, normalised proposed brand) an admin rejected
+    rejected: set[tuple[str, uuid.UUID, str, str]] = field(default_factory=set)
+
+    @classmethod
+    async def load(cls, session: AsyncSession, keys: Optional[Iterable[tuple[str, uuid.UUID]]] = None) -> "ReviewState":
+        st = cls()
+        q = select(BrandAttributionReview).order_by(BrandAttributionReview.created_at, BrandAttributionReview.id)
+        if keys is not None:
+            ids = list({rid for _, rid in keys})
+            if not ids:
+                return st
+            q = q.where(BrandAttributionReview.record_id.in_(ids))
+        latest_decided: dict[tuple[str, uuid.UUID], BrandAttributionReview] = {}
+        for r in (await session.execute(q)).scalars().all():
+            k = (r.row_kind, r.record_id)
+            if r.status == REVIEW_PENDING:
+                st.pending[k] = r
+            elif r.status == REVIEW_REJECTED:
+                st.rejected.add((r.row_kind, r.record_id, _bkey(r.current_brand), _bkey(r.proposed_brand)))
+            if r.status in (REVIEW_CONFIRMED, REVIEW_REVERTED):
+                prev = latest_decided.get(k)
+                if prev is None or (r.decided_at or r.created_at) >= (prev.decided_at or prev.created_at):
+                    latest_decided[k] = r
+        st.confirmed = {k: r.proposed_brand for k, r in latest_decided.items() if r.status == REVIEW_CONFIRMED}
+        return st
+
+    def classify(self, kind: str, record_id: uuid.UUID, old: Optional[str], new: str, rule: str) -> str:
+        if not (old or "").strip() or _same(old, new):
+            return DECIDE_APPLY  # filling an Unattributed record (or no change)
+        k = (kind, record_id)
+        if (kind, record_id, _bkey(old), _bkey(new)) in self.rejected and k not in self.pending:
+            return DECIDE_KEEP
+        if k in self.pending or k in self.confirmed or rule in REVIEW_RULES:
+            return DECIDE_HOLD
+        return DECIDE_APPLY
+
+
+async def hold_for_review(session: AsyncSession, state: Optional[ReviewState], *, kind: str, record_id: uuid.UUID,
+                          current: Optional[str], proposed: str, rule: str, amount: Optional[Decimal],
+                          origin: str) -> BrandAttributionReview:
+    """Stores (or refreshes) the ONE pending review of a record. Nothing on the record itself changes."""
+    r = state.pending.get((kind, record_id)) if state is not None else None
+    if r is None:
+        r = (await session.execute(select(BrandAttributionReview).where(
+            BrandAttributionReview.row_kind == kind, BrandAttributionReview.record_id == record_id,
+            BrandAttributionReview.status == REVIEW_PENDING))).scalar_one_or_none()
+    if r is None:
+        r = BrandAttributionReview(id=uuid.uuid4(), row_kind=kind, record_id=record_id, current_brand=current,
+                                   proposed_brand=proposed, rule=rule, amount=amount, origin=origin,
+                                   status=REVIEW_PENDING)
+        session.add(r)
+    elif not (_same(r.proposed_brand, proposed) and _same(r.current_brand, current) and r.rule == rule):
+        r.current_brand, r.proposed_brand, r.rule, r.amount, r.origin = current, proposed, rule, amount, origin
+    if state is not None:
+        state.pending[(kind, record_id)] = r
+    return r
+
+
+async def guard_sync_change(session: AsyncSession, *, kind: str, record_id: uuid.UUID, current: Optional[str],
+                            proposed: Optional[str], rule: Optional[str], amount: Optional[Decimal]) -> bool:
+    """Tally sync: True = do NOT change the stored brand (held for an admin's review, or already rejected)."""
+    if not proposed or not (current or "").strip() or _same(current, proposed):
+        return False
+    from app.models.brand_attribution import REVIEW_ORIGIN_SYNC
+    state = await ReviewState.load(session, [(kind, record_id)])
+    verdict = state.classify(kind, record_id, current, proposed, rule or SRC_NONE)
+    if verdict == DECIDE_HOLD:
+        await hold_for_review(session, state, kind=kind, record_id=record_id, current=current, proposed=proposed,
+                              rule=rule or SRC_NONE, amount=amount, origin=REVIEW_ORIGIN_SYNC)
+    return verdict != DECIDE_APPLY
+
+
+def _change_out(c: _Change) -> dict[str, Any]:
+    return {"kind": c.kind, "id": str(c.record_id), "number": c.number, "voucher_type": c.voucher_type,
+            "ledger_group": c.ledger_group, "ledger_name": c.ledger_name,
+            "date": c.date.isoformat() if c.date else None, "from": c.old or "Unattributed", "to": c.new,
+            "rule": c.rule, "amount": str(c.amount)}
+
+
+def _summary(changes: list[_Change], run_id: Optional[uuid.UUID], applied: bool,
+             held: Optional[list[_Change]] = None, kept: int = 0) -> dict[str, Any]:
+    held = held or []
     groups: dict[tuple, dict] = defaultdict(lambda: {"rows": 0, "amount": ZERO})
     for c in changes:
         g = groups[(c.kind, c.old or "Unattributed", c.new, c.rule)]
@@ -452,40 +580,23 @@ def _summary(changes: list[_Change], run_id: Optional[uuid.UUID], applied: bool)
         {"kind": k[0], "from": k[1], "to": k[2], "rule": k[3], "rows": v["rows"], "amount": str(v["amount"])}
         for k, v in sorted(groups.items(), key=lambda kv: (-kv[1]["rows"], kv[0]))
     ]
-    sample = [
-        {"kind": c.kind, "id": str(c.parent_id or c.row_id), "number": c.number, "voucher_type": c.voucher_type,
-         "ledger_group": c.ledger_group, "from": c.old or "Unattributed", "to": c.new, "rule": c.rule,
-         "amount": str(c.amount)}
-        for c in changes[:200]
-    ]
     return {
         "run_id": str(run_id) if run_id else None,
         "applied": applied,
         "invoices": sum(1 for c in changes if c.kind == AUDIT_INVOICE),
         "receipts": sum(1 for c in changes if c.kind == AUDIT_PAYMENT_ALLOCATION),
         "by_change": by_change,
-        "sample": sample,
+        "sample": [_change_out(c) for c in changes[:200]],
+        # Brand-to-brand changes that wait for an admin (never applied by the run).
+        "review_invoices": sum(1 for c in held if c.kind == AUDIT_INVOICE),
+        "review_receipts": sum(1 for c in held if c.kind == AUDIT_PAYMENT_ALLOCATION),
+        "review": [_change_out(c) for c in held[:200]],
+        "rejected_kept": kept,
     }
 
 
-async def reattribute(
-    session: AsyncSession,
-    *,
-    apply: bool = False,
-    actor_id: Optional[uuid.UUID] = None,
-    ledger_ids: Optional[Iterable[uuid.UUID]] = None,
-    ctx: Optional[BrandContext] = None,
-) -> dict[str, Any]:
-    """Re-label live Tally invoices / receipt allocations with the current rules.
-
-    ``apply=False`` (default) only reports what would change. ``apply=True`` writes the brand columns and one audit row
-    per change in the caller's transaction (the caller commits). Amounts are never touched; a row the rules cannot
-    attribute keeps its stored brand."""
-    ctx = ctx or await BrandContext.load(session)
-    changes = await _plan(session, ctx, ledger_ids)
-    if not apply or not changes:
-        return _summary(changes, None, False)
-
+async def _write_changes(session: AsyncSession, changes: list[_Change], actor_id: Optional[uuid.UUID]) -> uuid.UUID:
+    """Writes the brand columns + one audit row per change (and new outlet-brand links) as ONE run."""
     run_id = uuid.uuid4()
     brand_ids: dict[str, Optional[uuid.UUID]] = {}
 
@@ -535,7 +646,48 @@ async def reattribute(
                                             created_row=True, rule="LINK", actor_id=actor_id))
     session.add_all(audits)
     await session.flush()
-    return _summary(changes, run_id, True)
+    return run_id
+
+
+async def reattribute(
+    session: AsyncSession,
+    *,
+    apply: bool = False,
+    actor_id: Optional[uuid.UUID] = None,
+    ledger_ids: Optional[Iterable[uuid.UUID]] = None,
+    ctx: Optional[BrandContext] = None,
+) -> dict[str, Any]:
+    """Re-label live Tally invoices / receipt allocations with the current rules.
+
+    ``apply=False`` (default) only reports what would change. ``apply=True`` writes the brand columns and one audit row
+    per change in the caller's transaction (the caller commits). Amounts are never touched; a row the rules cannot
+    attribute keeps its stored brand. Brand-to-brand changes that need an admin (see the module docstring) are NOT
+    applied: ``apply=True`` stores them as pending reviews, and both modes list them under ``review``."""
+    ctx = ctx or await BrandContext.load(session)
+    changes = await _plan(session, ctx, ledger_ids)
+    state = await ReviewState.load(session, None if ledger_ids is None else [(c.kind, c.record_id) for c in changes])
+    to_apply: list[_Change] = []
+    held: list[_Change] = []
+    kept = 0
+    for c in changes:
+        verdict = state.classify(c.kind, c.record_id, c.old, c.new, c.rule)
+        if verdict == DECIDE_APPLY:
+            to_apply.append(c)
+        elif verdict == DECIDE_HOLD:
+            held.append(c)
+        else:
+            kept += 1
+    if not apply:
+        return _summary(to_apply, None, False, held, kept)
+    for c in held:
+        await hold_for_review(session, state, kind=c.kind, record_id=c.record_id, current=c.old, proposed=c.new,
+                              rule=c.rule, amount=c.amount, origin=REVIEW_ORIGIN_RUN)
+    if held:
+        await session.flush()
+    if not to_apply:
+        return _summary(to_apply, None, False, held, kept)
+    run_id = await _write_changes(session, to_apply, actor_id)
+    return _summary(to_apply, run_id, True, held, kept)
 
 
 async def revert_run(session: AsyncSession, run_id: uuid.UUID) -> dict[str, Any]:
@@ -566,8 +718,134 @@ async def revert_run(session: AsyncSession, run_id: uuid.UUID) -> dict[str, Any]
         else:
             conflicts += 1
         a.reverted_at = now
+    # A confirmed review whose change this run applied is no longer in force.
+    await session.execute(update(BrandAttributionReview).where(
+        BrandAttributionReview.audit_run_id == run_id, BrandAttributionReview.status == REVIEW_CONFIRMED)
+        .values(status=REVIEW_REVERTED))
     await session.flush()
     return {"run_id": str(run_id), "reverted": reverted, "conflicts": conflicts}
+
+
+class ReviewError(Exception):
+    def __init__(self, status_code: int, code: str, detail: str):
+        super().__init__(detail)
+        self.status_code, self.code, self.detail = status_code, code, detail
+
+
+async def _stored_brand(session: AsyncSession, kind: str, record_id: uuid.UUID):
+    """(stored brand, allocation rows) of the record a review is about."""
+    if kind == AUDIT_INVOICE:
+        inv = await session.get(Invoice, record_id)
+        if inv is None:
+            raise ReviewError(404, "RECORD_NOT_FOUND", "The invoice of this review no longer exists.")
+        return inv.brand, inv
+    allocs = (await session.execute(select(PaymentBrandAllocation).where(
+        PaymentBrandAllocation.payment_id == record_id))).scalars().all()
+    if len(allocs) > 1:
+        raise ReviewError(409, "SPLIT_ALLOCATION",
+                          "This receipt is split across brands; change it in the receipt itself.")
+    return (allocs[0].brand if allocs else None), allocs
+
+
+async def decide_review(session: AsyncSession, review_id: uuid.UUID, *, confirm: bool,
+                        actor_id: Optional[uuid.UUID], note: Optional[str]) -> dict[str, Any]:
+    """An admin's decision on one pending review. Confirm = the proposed brand is applied to that ONE record as an
+    audited (revertible) run; reject = nothing changes and the proposal is not made again. Who / when / note are
+    stored on the review either way. The caller commits."""
+    r = (await session.execute(select(BrandAttributionReview).where(BrandAttributionReview.id == review_id)
+                               .with_for_update())).scalar_one_or_none()
+    if r is None:
+        raise ReviewError(404, "REVIEW_NOT_FOUND", "Review not found.")
+    if r.status != REVIEW_PENDING:
+        raise ReviewError(409, "REVIEW_DECIDED", f"This review was already decided ({r.status}).")
+    stored, rec = await _stored_brand(session, r.row_kind, r.record_id)
+    now = func.now()
+    r.decided_by, r.decided_at, r.decision_note = actor_id, now, (note or "").strip()[:500] or None
+    if not confirm:
+        r.status = REVIEW_REJECTED
+        await session.flush()
+        return {"id": str(r.id), "status": r.status, "brand": stored, "audit_run_id": None}
+    if _same(stored, r.proposed_brand):
+        r.status = REVIEW_SUPERSEDED
+        await session.flush()
+        return {"id": str(r.id), "status": r.status, "brand": stored, "audit_run_id": None}
+    if not _same(stored, r.current_brand):
+        # The record changed after the proposal: the admin must see what it is now before deciding.
+        r.decided_by = r.decided_at = r.decision_note = None
+        r.current_brand = stored
+        await session.flush()
+        raise ReviewError(409, "REVIEW_STALE",
+                          f"The record's brand is now {stored or 'Unattributed'}; the review was refreshed - "
+                          "check it again before confirming.")
+    from app.services.brand_service import get_brand_by_name
+    target = await get_brand_by_name(session, r.proposed_brand)
+    if target is None or not getattr(target, "is_active", True):
+        raise ReviewError(422, "BRAND_INACTIVE", f"Brand '{r.proposed_brand}' is not an active brand.")
+    if r.row_kind == AUDIT_INVOICE:
+        c = _Change(AUDIT_INVOICE, rec.id, rec.customer_id, stored, target.name, r.rule, rec.amount or ZERO)
+    else:
+        pay = await session.get(Payment, r.record_id)
+        if pay is None:
+            raise ReviewError(404, "RECORD_NOT_FOUND", "The receipt of this review no longer exists.")
+        c = _Change(AUDIT_PAYMENT_ALLOCATION, rec[0].id if rec else uuid.uuid4(), pay.customer_id, stored,
+                    target.name, r.rule, pay.amount or ZERO, parent_id=pay.id, create=not rec)
+    run_id = await _write_changes(session, [c], actor_id)
+    r.status, r.audit_run_id = REVIEW_CONFIRMED, run_id
+    await session.flush()
+    return {"id": str(r.id), "status": r.status, "brand": target.name, "audit_run_id": str(run_id)}
+
+
+async def list_reviews(session: AsyncSession, status: Optional[str] = None) -> list[dict[str, Any]]:
+    """Reviews with the facts an admin needs to decide (newest first)."""
+    from app.models.user import User
+
+    q = (select(BrandAttributionReview, User.email, User.role)
+         .outerjoin(User, User.id == BrandAttributionReview.decided_by)
+         .order_by(BrandAttributionReview.created_at.desc()))
+    if status:
+        q = q.where(BrandAttributionReview.status == status)
+    rows = (await session.execute(q)).all()
+    inv_ids = [r.record_id for r, *_ in rows if r.row_kind == AUDIT_INVOICE]
+    pay_ids = [r.record_id for r, *_ in rows if r.row_kind != AUDIT_INVOICE]
+    facts: dict[uuid.UUID, dict] = {}
+    if inv_ids:
+        for i, cname, led in (await session.execute(
+                select(Invoice, Customer.name, TallyDebtorLedger)
+                .join(Customer, Customer.id == Invoice.customer_id)
+                .outerjoin(TallyDebtorLedger, TallyDebtorLedger.id == Invoice.tally_debtor_ledger_id)
+                .where(Invoice.id.in_(inv_ids)))).all():
+            facts[i.id] = {"number": i.invoice_number, "date": i.invoice_date.isoformat() if i.invoice_date else None,
+                           "customer": cname, "ledger_name": led.name if led else None,
+                           "ledger_group": led.parent_group if led else None, "voucher_type": i.tally_voucher_type,
+                           "sales_ledger": i.tally_sales_ledger, "brand_now": i.brand, "amount": str(i.amount),
+                           "agent_ledger_brand": led.brand_tally if led else None}
+    if pay_ids:
+        for p_, cname, led in (await session.execute(
+                select(Payment, Customer.name, TallyDebtorLedger)
+                .join(Customer, Customer.id == Payment.customer_id)
+                .outerjoin(TallyDebtorLedger, TallyDebtorLedger.id == Payment.tally_debtor_ledger_id)
+                .where(Payment.id.in_(pay_ids)))).all():
+            allocs = (await session.execute(select(PaymentBrandAllocation.brand).where(
+                PaymentBrandAllocation.payment_id == p_.id))).scalars().all()
+            facts[p_.id] = {"number": p_.notes if (p_.notes or "").startswith("Tally ") else None, "date": p_.payment_date.isoformat() if p_.payment_date else None,
+                            "customer": cname, "ledger_name": led.name if led else None,
+                            "ledger_group": led.parent_group if led else None, "voucher_type": p_.tally_voucher_type,
+                            "sales_ledger": None, "brand_now": ", ".join(b for b in allocs if b) or None,
+                            "amount": str(p_.amount), "agent_ledger_brand": led.brand_tally if led else None}
+    out = []
+    for r, demail, drole in rows:
+        f = facts.get(r.record_id, {})
+        out.append({
+            "id": str(r.id), "kind": r.row_kind, "record_id": str(r.record_id), "status": r.status,
+            "current_brand": r.current_brand, "proposed_brand": r.proposed_brand, "rule": r.rule,
+            "origin": r.origin, "amount": str(r.amount) if r.amount is not None else f.get("amount"),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "decided_at": r.decided_at.isoformat() if r.decided_at else None,
+            "decided_by": demail, "decided_by_role": getattr(drole, "value", drole), "decision_note": r.decision_note,
+            "audit_run_id": str(r.audit_run_id) if r.audit_run_id else None,
+            **{k: v for k, v in f.items() if k != "amount"},
+        })
+    return out
 
 
 async def list_runs(session: AsyncSession) -> list[dict[str, Any]]:

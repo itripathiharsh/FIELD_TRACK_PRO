@@ -151,6 +151,41 @@ async def revert_reattribution_run(run_id: uuid.UUID, session: DbSession):
     return result
 
 
+class ReviewDecisionIn(BaseModel):
+    decision: Literal["CONFIRM", "REJECT"]
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+@router.get("/attribution/reviews", dependencies=[FinanceRead])
+async def list_brand_reviews(session: DbSession,
+                             status_: Optional[Literal["PENDING", "CONFIRMED", "REJECTED", "SUPERSEDED", "REVERTED"]] =
+                             Query(None, alias="status")):
+    """Brand changes held for an admin's decision (a brand that would REPLACE an existing one, read only from the
+    customer's ledger / group / name), with the invoice / receipt facts and the decision history."""
+    from app.services.brand_attribution import list_reviews
+    return await list_reviews(session, status_)
+
+
+@router.post("/attribution/reviews/{review_id}/decision", dependencies=[AdminAuth])
+async def decide_brand_review(review_id: uuid.UUID, body: ReviewDecisionIn, session: DbSession, user: CurrentUser):
+    """Admin / Super Admin confirms (applies the proposed brand to that ONE record, audited and revertible) or rejects
+    (nothing changes; the proposal is not made again) a held brand change. A rejection needs a note."""
+    from app.exceptions.custom import BaseAPIException
+    from app.services.brand_attribution import ReviewError, decide_review
+    if body.decision == "REJECT" and not (body.note or "").strip():
+        raise BaseAPIException(status_code=422, detail="Give a reason for rejecting the brand change.",
+                               error_code="NOTE_REQUIRED")
+    try:
+        result = await decide_review(session, review_id, confirm=body.decision == "CONFIRM", actor_id=user.id,
+                                     note=body.note)
+    except ReviewError as e:
+        if e.code == "REVIEW_STALE":
+            await session.commit()  # keep the refreshed review (it shows the record's brand as it is now)
+        raise BaseAPIException(status_code=e.status_code, detail=e.detail, error_code=e.code)
+    await session.commit()
+    return result
+
+
 @router.get("/attribution/unattributed", dependencies=[FinanceRead])
 async def unattributed_groups(session: DbSession):
     """Tally groups whose invoices still have no brand (awaiting client confirmation; nothing is assigned)."""
